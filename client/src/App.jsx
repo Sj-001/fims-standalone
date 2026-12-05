@@ -4568,7 +4568,10 @@ function FIMSApp() {
   // needs a first-time pick") so a leftover draft from before a row resolved can never be mistaken for
   // a deliberate edit made after it resolved. Keyed by the register row's own id, same as above.
   const [manualTabBlockOverrides, setManualTabBlockOverrides] = useState({});
-  const updateManualTabBlockOverride = (id, field, value) => setManualTabBlockOverrides(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
+  // `base` seeds the OTHER field (the one not being typed into right now) from whatever was showing
+  // before this edit — the catalog's own pre-filled default on a first edit — so editing just the
+  // Block field, say, can never blank out a Sheet tab the person never touched.
+  const updateManualTabBlockOverride = (id, field, value, base) => setManualTabBlockOverrides(prev => ({ ...prev, [id]: { ...(prev[id] || base), [field]: value } }));
   // Dry-runs the CURRENT (edited) payload against the customer's real Sheet so the review area always
   // shows an accurate diff — old row (from the real Sheet, read fresh every time) next to the new
   // row(s) about to be appended — rather than a locally-guessed one. Called automatically whenever the
@@ -6664,7 +6667,7 @@ function FIMSApp() {
                               ...getRealBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
                               ...getCatalogBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
                             ])).filter(Boolean)}
-                            draft={effectiveDraft} onChange={needsTabBlock ? (field, value) => updatePendingTabBlockForm(row.id, field, value) : (field, value) => updateManualTabBlockOverride(row.id, field, value)} />
+                            draft={effectiveDraft} onChange={needsTabBlock ? (field, value) => updatePendingTabBlockForm(row.id, field, value) : (field, value) => updateManualTabBlockOverride(row.id, field, value, effectiveDraft)} />
                         )}
                         <td className="col-action">
                           <button className="icon-btn" style={{ color: 'var(--ok)' }} title={effectiveCustomer && !reviewReady ? 'Still checking this customer\'s real Sheet — try again in a moment' : pushStatus[effectiveCustomer]?.state === 'pushing' ? 'A push for this customer is already in progress' : 'Confirm & push this row'} disabled={(effectiveCustomer && !reviewReady) || pushStatus[effectiveCustomer]?.state === 'pushing'} onClick={() => pushPendingRows('production', [row])}><CheckCircle2 size={16} /></button>
@@ -6738,7 +6741,7 @@ function FIMSApp() {
                               ...getRealBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
                               ...getCatalogBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
                             ])).filter(Boolean)}
-                            draft={effectiveDraft} onChange={needsTabBlock ? (field, value) => updatePendingTabBlockForm(row.id, field, value) : (field, value) => updateManualTabBlockOverride(row.id, field, value)} />
+                            draft={effectiveDraft} onChange={needsTabBlock ? (field, value) => updatePendingTabBlockForm(row.id, field, value) : (field, value) => updateManualTabBlockOverride(row.id, field, value, effectiveDraft)} />
                         )}
                         <td className="col-action">
                           <button className="icon-btn" style={{ color: 'var(--ok)' }} title={effectiveCustomer && !reviewReady ? 'Still checking this customer\'s real Sheet — try again in a moment' : pushStatus[effectiveCustomer]?.state === 'pushing' ? 'A push for this customer is already in progress' : 'Confirm & push this row'} disabled={(effectiveCustomer && !reviewReady) || pushStatus[effectiveCustomer]?.state === 'pushing'} onClick={() => pushPendingRows('customerDispatch', [row])}><CheckCircle2 size={16} /></button>
