@@ -3981,12 +3981,23 @@ function FIMSApp() {
       const block = (tabBlockDraft.block || description).trim();
       registerAliases(customer, [description], draftSheetGroup, block);
     }
+    // A manual correction to an already-matched row's Sheet tab/Block (see manualTabBlockOverrides) is
+    // registered as an alias too, same as a first-time pick above, so the correction sticks for the
+    // next item that says the same thing instead of needing to be re-typed every time.
+    const manualOverride = manualTabBlockOverrides[row.id];
+    const manualSheetGroup = (manualOverride && manualOverride.sheetGroup || '').trim();
+    if (customer !== 'Unassigned' && manualSheetGroup) {
+      const description = (row.description || '').trim();
+      const block = (manualOverride.block || description).trim();
+      registerAliases(customer, [description], manualSheetGroup, block);
+    }
     registerSetters[registerKey](prev => {
       const next = prev.map(r => r.id === row.id ? { ...r, confirmedCustomer: customer, stockConfirmed: true } : r);
       persist(registerKey, next);
       return next;
     });
     if (tabBlockDraft) setPendingTabBlockForms(prev => { const next = { ...prev }; delete next[row.id]; return next; });
+    if (manualOverride) setManualTabBlockOverrides(prev => { const next = { ...prev }; delete next[row.id]; return next; });
   };
   // The ONE way any pending row gets confirmed, anywhere in this app — the bulk "Push to Sheet"
   // button, the per-group confirm, and the single-row confirm icon all call this same function.
@@ -4069,6 +4080,17 @@ function FIMSApp() {
       if (draftSheetGroup) {
         const key = normalizeForCatalogMatch(r.description || '');
         bucket.routingOverrides[key] = { sheetGroup: draftSheetGroup, block: (tabBlockDraft.block || r.description || '').trim() };
+      }
+      // The Sheet tab / Block cells stay editable even once a row is already correctly catalog-matched
+      // (so a wrong auto-match can be corrected by hand) — tracked in a SEPARATE bucket from the
+      // "still needs a picker" draft above, so a leftover stale draft from before the row resolved can
+      // never be mistaken for a deliberate correction made after it resolved (the exact live bug the
+      // stillNeedsPicker gate above already exists to prevent).
+      const manualOverride = manualTabBlockOverrides[r.id];
+      const manualSheetGroup = (manualOverride && manualOverride.sheetGroup || '').trim();
+      if (!stillNeedsPicker && manualSheetGroup) {
+        const key = normalizeForCatalogMatch(r.description || '');
+        bucket.routingOverrides[key] = { sheetGroup: manualSheetGroup, block: (manualOverride.block || r.description || '').trim() };
       }
     });
     if (skipped > 0) window.alert(`Skipped ${skipped} row${skipped === 1 ? '' : 's'} whose customer couldn't be matched automatically — pick a customer in the dropdown for ${skipped === 1 ? 'it' : 'them'}, then push again.`);
@@ -4541,6 +4563,12 @@ function FIMSApp() {
   // instead of needing a second pass through Customer Stock's "not routed" section afterward.
   const [pendingTabBlockForms, setPendingTabBlockForms] = useState({});
   const updatePendingTabBlockForm = (id, field, value) => setPendingTabBlockForms(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
+  // A manual correction to the Sheet tab / Block of a row that's ALREADY correctly catalog-matched —
+  // kept entirely separate from pendingTabBlockForms above (which only ever means "this row still
+  // needs a first-time pick") so a leftover draft from before a row resolved can never be mistaken for
+  // a deliberate edit made after it resolved. Keyed by the register row's own id, same as above.
+  const [manualTabBlockOverrides, setManualTabBlockOverrides] = useState({});
+  const updateManualTabBlockOverride = (id, field, value) => setManualTabBlockOverrides(prev => ({ ...prev, [id]: { ...prev[id], [field]: value } }));
   // Dry-runs the CURRENT (edited) payload against the customer's real Sheet so the review area always
   // shows an accurate diff — old row (from the real Sheet, read fresh every time) next to the new
   // row(s) about to be appended — rather than a locally-guessed one. Called automatically whenever the
@@ -6606,6 +6634,11 @@ function FIMSApp() {
                       const needsTabBlock = effectiveCustomer && reviewReady && (!catalogEntry || !isCatalogEntryBlockReal(effectiveCustomer, catalogEntry, row.description));
                       const draft = pendingTabBlockForms[row.id];
                       const tabBlockUnresolved = needsTabBlock && (!((draft && draft.sheetGroup) || '').trim() || !((draft && draft.block) || '').trim());
+                      // Once a row is already correctly catalog-matched, the picker switches to the
+                      // SEPARATE manualTabBlockOverrides bucket (see its declaration) instead of `draft`
+                      // above, so a leftover unresolved-state draft can never bleed into an edit made
+                      // after resolving — pre-filled with the catalog's own value until actually edited.
+                      const effectiveDraft = needsTabBlock ? draft : (manualTabBlockOverrides[row.id] || (catalogEntry ? { sheetGroup: catalogEntry.sheetGroup || catalogEntry.item, block: catalogEntry.block || catalogEntry.item } : undefined));
                       return (
                       <tr key={row.id} className={tabBlockUnresolved ? 'needs-tabblock-row' : ''}>
                         <td style={{ padding: '6px 10px' }}>{row.date}</td>
@@ -6621,22 +6654,17 @@ function FIMSApp() {
                             <td className="doc-hint" style={{ fontStyle: 'italic', opacity: 0.7 }} title="Checking this customer's real Sheet before showing a final answer — this is NOT a confirmed match yet.">{catalogEntry ? (catalogEntry.sheetGroup || catalogEntry.item) : ''} (checking…)</td>
                             <td className="doc-hint" style={{ fontStyle: 'italic', opacity: 0.7 }}>{catalogEntry ? (catalogEntry.block || catalogEntry.item) : ''}</td>
                           </>
-                        ) : needsTabBlock ? (
+                        ) : (
                           <TabBlockPickerCells rowId={row.id} description={row.description}
                             sheetGroupOptions={Array.from(new Set([
                               ...productCatalog.filter(c => c.customer.toLowerCase() === effectiveCustomer.toLowerCase()).map(c => c.sheetGroup),
                               ...getRealTabNamesForCustomer(effectiveCustomer),
                             ])).filter(Boolean)}
                             blockOptions={Array.from(new Set([
-                              ...getRealBlocksForTab(effectiveCustomer, (draft && draft.sheetGroup) || ''),
-                              ...getCatalogBlocksForTab(effectiveCustomer, (draft && draft.sheetGroup) || ''),
+                              ...getRealBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
+                              ...getCatalogBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
                             ])).filter(Boolean)}
-                            draft={draft} onChange={(field, value) => updatePendingTabBlockForm(row.id, field, value)} />
-                        ) : (
-                          <>
-                            <td className="doc-hint">{catalogEntry ? (catalogEntry.sheetGroup || catalogEntry.item) : ''}</td>
-                            <td className="doc-hint">{catalogEntry ? (catalogEntry.block || catalogEntry.item) : ''}</td>
-                          </>
+                            draft={effectiveDraft} onChange={needsTabBlock ? (field, value) => updatePendingTabBlockForm(row.id, field, value) : (field, value) => updateManualTabBlockOverride(row.id, field, value)} />
                         )}
                         <td className="col-action">
                           <button className="icon-btn" style={{ color: 'var(--ok)' }} title={effectiveCustomer && !reviewReady ? 'Still checking this customer\'s real Sheet — try again in a moment' : pushStatus[effectiveCustomer]?.state === 'pushing' ? 'A push for this customer is already in progress' : 'Confirm & push this row'} disabled={(effectiveCustomer && !reviewReady) || pushStatus[effectiveCustomer]?.state === 'pushing'} onClick={() => pushPendingRows('production', [row])}><CheckCircle2 size={16} /></button>
@@ -6679,6 +6707,11 @@ function FIMSApp() {
                       const needsTabBlock = effectiveCustomer && reviewReady && (!catalogEntry || !isCatalogEntryBlockReal(effectiveCustomer, catalogEntry, row.description));
                       const draft = pendingTabBlockForms[row.id];
                       const tabBlockUnresolved = needsTabBlock && (!((draft && draft.sheetGroup) || '').trim() || !((draft && draft.block) || '').trim());
+                      // Once a row is already correctly catalog-matched, the picker switches to the
+                      // SEPARATE manualTabBlockOverrides bucket (see its declaration) instead of `draft`
+                      // above, so a leftover unresolved-state draft can never bleed into an edit made
+                      // after resolving — pre-filled with the catalog's own value until actually edited.
+                      const effectiveDraft = needsTabBlock ? draft : (manualTabBlockOverrides[row.id] || (catalogEntry ? { sheetGroup: catalogEntry.sheetGroup || catalogEntry.item, block: catalogEntry.block || catalogEntry.item } : undefined));
                       return (
                       <tr key={row.id} className={tabBlockUnresolved ? 'needs-tabblock-row' : ''}>
                         <td style={{ padding: '6px 10px' }}>{row.date}</td>
@@ -6695,22 +6728,17 @@ function FIMSApp() {
                             <td className="doc-hint" style={{ fontStyle: 'italic', opacity: 0.7 }} title="Checking this customer's real Sheet before showing a final answer — this is NOT a confirmed match yet.">{catalogEntry ? (catalogEntry.sheetGroup || catalogEntry.item) : ''} (checking…)</td>
                             <td className="doc-hint" style={{ fontStyle: 'italic', opacity: 0.7 }}>{catalogEntry ? (catalogEntry.block || catalogEntry.item) : ''}</td>
                           </>
-                        ) : needsTabBlock ? (
+                        ) : (
                           <TabBlockPickerCells rowId={row.id} description={row.description}
                             sheetGroupOptions={Array.from(new Set([
                               ...productCatalog.filter(c => c.customer.toLowerCase() === effectiveCustomer.toLowerCase()).map(c => c.sheetGroup),
                               ...getRealTabNamesForCustomer(effectiveCustomer),
                             ])).filter(Boolean)}
                             blockOptions={Array.from(new Set([
-                              ...getRealBlocksForTab(effectiveCustomer, (draft && draft.sheetGroup) || ''),
-                              ...getCatalogBlocksForTab(effectiveCustomer, (draft && draft.sheetGroup) || ''),
+                              ...getRealBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
+                              ...getCatalogBlocksForTab(effectiveCustomer, (effectiveDraft && effectiveDraft.sheetGroup) || ''),
                             ])).filter(Boolean)}
-                            draft={draft} onChange={(field, value) => updatePendingTabBlockForm(row.id, field, value)} />
-                        ) : (
-                          <>
-                            <td className="doc-hint">{catalogEntry ? (catalogEntry.sheetGroup || catalogEntry.item) : ''}</td>
-                            <td className="doc-hint">{catalogEntry ? (catalogEntry.block || catalogEntry.item) : ''}</td>
-                          </>
+                            draft={effectiveDraft} onChange={needsTabBlock ? (field, value) => updatePendingTabBlockForm(row.id, field, value) : (field, value) => updateManualTabBlockOverride(row.id, field, value)} />
                         )}
                         <td className="col-action">
                           <button className="icon-btn" style={{ color: 'var(--ok)' }} title={effectiveCustomer && !reviewReady ? 'Still checking this customer\'s real Sheet — try again in a moment' : pushStatus[effectiveCustomer]?.state === 'pushing' ? 'A push for this customer is already in progress' : 'Confirm & push this row'} disabled={(effectiveCustomer && !reviewReady) || pushStatus[effectiveCustomer]?.state === 'pushing'} onClick={() => pushPendingRows('customerDispatch', [row])}><CheckCircle2 size={16} /></button>

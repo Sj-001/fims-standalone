@@ -40,7 +40,7 @@ const t = makeRecorder('push-unmatched-not-committed');
     { endExclusive: true },
   );
 
-  function run({ rows, unmatchedOnPush = [], notReadyCustomers = [], pendingTabBlockForms = {}, catalogEntryByDescription = {}, blockIsRealByDescription = {} }) {
+  function run({ rows, unmatchedOnPush = [], notReadyCustomers = [], pendingTabBlockForms = {}, manualTabBlockOverrides = {}, catalogEntryByDescription = {}, blockIsRealByDescription = {} }) {
     const confirmed = [];
     const pushCalls = [];
     const confirmStockRow = (registerKey, row, customer) => confirmed.push(row.id);
@@ -65,8 +65,8 @@ const t = makeRecorder('push-unmatched-not-committed');
     };
     const fn = buildFromSource(
       block, 'pushPendingRows',
-      ['isKnownCustomerGuess', 'matchCustomer', 'pendingTabBlockForms', 'normalizeForCatalogMatch', 'confirmStockRow', 'getCustomerSheetId', 'pushCustomerSheetNow', 'isReviewReadyForCustomer', 'getCatalogEntryForItem', 'isCatalogEntryBlockReal', 'window'],
-      [isKnownCustomerGuess, matchCustomer, pendingTabBlockForms, normalizeForCatalogMatch, confirmStockRow, getCustomerSheetId, pushCustomerSheetNow, isReviewReadyForCustomer, getCatalogEntryForItem, isCatalogEntryBlockReal, { alert: () => {} }],
+      ['isKnownCustomerGuess', 'matchCustomer', 'pendingTabBlockForms', 'manualTabBlockOverrides', 'normalizeForCatalogMatch', 'confirmStockRow', 'getCustomerSheetId', 'pushCustomerSheetNow', 'isReviewReadyForCustomer', 'getCatalogEntryForItem', 'isCatalogEntryBlockReal', 'window'],
+      [isKnownCustomerGuess, matchCustomer, pendingTabBlockForms, manualTabBlockOverrides, normalizeForCatalogMatch, confirmStockRow, getCustomerSheetId, pushCustomerSheetNow, isReviewReadyForCustomer, getCatalogEntryForItem, isCatalogEntryBlockReal, { alert: () => {} }],
     );
     fn('production', rows);
     return { confirmed, pushCalls };
@@ -153,6 +153,34 @@ const t = makeRecorder('push-unmatched-not-committed');
       blockIsRealByDescription: {},
     });
     t.assertEqual(pushCalls[0].routingOverrides, { somenewitem: { sheetGroup: 'SOME NEW TAB', block: 'Some New Block' } }, 'STILL NEEDED: a draft for a genuinely unmatched item is still honored exactly as before');
+  }
+
+  // NEW, 2026-12-05: "I am not able to edit the sheet tab and block. They should be editable." -- the
+  // Sheet tab / Block cells for an already-matched row are now always editable, tracked in a SEPARATE
+  // manualTabBlockOverrides bucket precisely so it can never collide with the stale-draft case just
+  // above. A manual correction on an already-matched row must actually reach the server as an override.
+  {
+    const rows = [{ id: 'r1', description: 'T 50 32g x120PKT', confirmedCustomer: 'DIAMOND' }];
+    const { pushCalls } = run({
+      rows,
+      manualTabBlockOverrides: { r1: { sheetGroup: 'T 50', block: 'T 50 32g (Corrected Block)' } },
+      catalogEntryByDescription: { 'T 50 32g x120PKT': { item: 'T 50 32g x120PKT', sheetGroup: 'T 50', block: 'Wrong Auto-Matched Block' } },
+      blockIsRealByDescription: { 'T 50 32g x120PKT': true },
+    });
+    t.assertEqual(pushCalls[0].routingOverrides, { t5032g: { sheetGroup: 'T 50', block: 'T 50 32g (Corrected Block)' } }, 'NEW: a manual correction on an already-matched row reaches the server as a real override, not silently dropped');
+  }
+
+  // Same manual correction, but the row genuinely still needs its first-time pick (no catalog match) --
+  // manualTabBlockOverrides must never fire in place of the real pendingTabBlockForms draft there.
+  {
+    const rows = [{ id: 'r1', description: 'Some New Item', confirmedCustomer: 'VISHESH STOCK' }];
+    const { pushCalls } = run({
+      rows,
+      manualTabBlockOverrides: { r1: { sheetGroup: 'SHOULD NOT BE USED', block: 'x' } },
+      catalogEntryByDescription: {},
+      blockIsRealByDescription: {},
+    });
+    t.assertEqual(pushCalls[0].routingOverrides, {}, 'MANUAL OVERRIDE NEVER SUBSTITUTES: with no catalog match at all, a manualTabBlockOverrides entry is ignored -- only a real pendingTabBlockForms pick counts while a row still needs one');
   }
 }
 
