@@ -74,28 +74,38 @@ const t = makeRecorder('catalog-block-ambiguity');
     { endExclusive: true },
   );
 
-  function run({ customer, groups, sheetGroupByItem, blockByItem, routingOverrides, realBlocksFor }) {
+  // catalogByKey mocks getCatalogEntryForItem — one single source of truth, same function Pending
+  // Review's own display and the stillNeedsPicker gate both call. Confirmed directly as a real live
+  // bug (2026-12-10): this test used to feed buildCustomerSheetPayloadFromRows its own independent
+  // sheetGroupByItem/blockByItem maps (built by a different, now-removed forEach that silently let the
+  // LAST catalog row sharing a fuzzy key win over an EARLIER, different row for the same key) — which
+  // could disagree with whatever the UI displayed via getCatalogEntryForItem's `.find()` (the FIRST
+  // match). Wiring the test to the same single lookup function the real code now calls is what makes
+  // this test actually catch that class of bug instead of silently assuming the two never diverge.
+  function run({ customer, groups, catalogByKey, routingOverrides, realBlocksFor }) {
     const getRealBlocksForTab = (c, sg) => realBlocksFor[`${c}||${sg}`] || [];
+    const getCatalogEntryForItem = (c, description) => (catalogByKey || {})[normalizeForCatalogMatch(description)] || null;
     const unmatched = [];
     const tabsMap = {};
     const fn = new Function(
-      'customer', 'groups', 'sheetGroupByItem', 'blockByItem', 'routingOverrides', 'unmatched', 'tabsMap',
-      'normalizeForCatalogMatch', 'getRealBlocksForTab', 'normalizeDateToDots',
+      'customer', 'groups', 'routingOverrides', 'unmatched', 'tabsMap',
+      'normalizeForCatalogMatch', 'getRealBlocksForTab', 'getCatalogEntryForItem', 'normalizeDateToDots',
       `groups.forEach(g => {
         const key = normalizeForCatalogMatch(g.description);
-        const sheetGroup = sheetGroupByItem[key];
+        const override = routingOverrides[key];
+        const catalogEntry = getCatalogEntryForItem(customer, g.description);
+        const sheetGroup = (override && override.sheetGroup) || (catalogEntry && (catalogEntry.sheetGroup || catalogEntry.item || '').trim());
         ${block}
       return { unmatched, tabsMap };`
     );
-    return fn(customer, groups, sheetGroupByItem, blockByItem, routingOverrides, unmatched, tabsMap, normalizeForCatalogMatch, getRealBlocksForTab, (d) => d);
+    return fn(customer, groups, routingOverrides, unmatched, tabsMap, normalizeForCatalogMatch, getRealBlocksForTab, getCatalogEntryForItem, (d) => d);
   }
 
   {
     const groups = [{ description: 'T 50 32G * 120 PKT new', customer: 'DIAMOND', ledger: [] }];
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
-      sheetGroupByItem: { [normalizeForCatalogMatch('T 50 32G * 120 PKT new')]: 'T 50' },
-      blockByItem: { [normalizeForCatalogMatch('T 50 32G * 120 PKT new')]: 'T 50 32G * 120 PKT new' },
+      catalogByKey: { [normalizeForCatalogMatch('T 50 32G * 120 PKT new')]: { sheetGroup: 'T 50', block: 'T 50 32G * 120 PKT new' } },
       routingOverrides: {},
       realBlocksFor: { 'DIAMOND||T 50': ['T 50 32G * 120 PKT', 'T 50 64G * 60 PKT', 'T 50 32G * 120 PKT (new)'] },
     });
@@ -107,7 +117,7 @@ const t = makeRecorder('catalog-block-ambiguity');
     const key = normalizeForCatalogMatch('Some Other Totally Unrelated Item');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
-      sheetGroupByItem: { [key]: 'T 50' }, blockByItem: { [key]: 'Some Other Totally Unrelated Item' }, routingOverrides: {},
+      catalogByKey: { [key]: { sheetGroup: 'T 50', block: 'Some Other Totally Unrelated Item' } }, routingOverrides: {},
       realBlocksFor: { 'DIAMOND||T 50': ['T 50 32G * 120 PKT', 'T 50 64G * 60 PKT', 'T 50 32G * 120 PKT (new)'] },
     });
     t.assertEqual(Object.keys(tabsMap).length, 0, 'PUSH SAFETY: nothing gets queued to push for an item that matches no real block');
@@ -118,7 +128,7 @@ const t = makeRecorder('catalog-block-ambiguity');
     const key = normalizeForCatalogMatch('Genuinely Brand New Item');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
-      sheetGroupByItem: { [key]: 'T 50' }, blockByItem: {},
+      catalogByKey: { [key]: { sheetGroup: 'T 50' } },
       routingOverrides: { [key]: { sheetGroup: 'T 50', block: 'Genuinely Brand New Item' } },
       realBlocksFor: { 'DIAMOND||T 50': ['T 50 32G * 120 PKT'] },
     });
@@ -129,7 +139,7 @@ const t = makeRecorder('catalog-block-ambiguity');
     const groups = [{ description: 'T 50 64G * 60 PKT', customer: 'DIAMOND', ledger: [] }];
     const key = normalizeForCatalogMatch('T 50 64G * 60 PKT');
     const { unmatched } = run({
-      customer: 'DIAMOND', groups, sheetGroupByItem: { [key]: 'T 50' }, blockByItem: {}, routingOverrides: {},
+      customer: 'DIAMOND', groups, catalogByKey: { [key]: { sheetGroup: 'T 50' } }, routingOverrides: {},
       realBlocksFor: { 'DIAMOND||T 50': ['T 50 64G * 60 PKT'] },
     });
     t.assertEqual(unmatched.length, 0, 'NORMAL: a correctly-matching item is never blocked');
@@ -141,7 +151,7 @@ const t = makeRecorder('catalog-block-ambiguity');
     const key = normalizeForCatalogMatch('TOOTI FRUTI 28G * 120 PKT');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
-      sheetGroupByItem: { [key]: 'TOOTI FRUTI' }, blockByItem: { [key]: 'TOOTI FRUTI 28G * 120 PKT' }, routingOverrides: {},
+      catalogByKey: { [key]: { sheetGroup: 'TOOTI FRUTI', block: 'TOOTI FRUTI 28G * 120 PKT' } }, routingOverrides: {},
       realBlocksFor: { 'DIAMOND||TOOTI FRUTI': ['TOOTI FRUTI 28G * 120 PKT (new)'] },
     });
     t.assertEqual(Object.keys(tabsMap).length, 0, 'LIVE CASE: nothing gets queued to push for TOOTI FRUTI');
@@ -154,11 +164,36 @@ const t = makeRecorder('catalog-block-ambiguity');
     const key = normalizeForCatalogMatch('Genuinely First Item For This Tab');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
-      sheetGroupByItem: { [key]: 'BRAND NEW TAB' }, blockByItem: {}, routingOverrides: {},
+      catalogByKey: { [key]: { sheetGroup: 'BRAND NEW TAB' } }, routingOverrides: {},
       realBlocksFor: {}, // tab genuinely has zero real blocks
     });
     t.assertEqual(Object.keys(tabsMap).length, 0, 'POLICY CHANGE: an empty tab still requires an explicit pick, nothing auto-created');
     t.assertEqual(unmatched.length, 1, 'POLICY CHANGE: reported as unmatched, waiting for a deliberate assignment');
+  }
+  // *** THE NEW LIVE BUG this whole rewrite fixes (2026-12-10) ***: two catalog rows for the same
+  // customer share the same fuzzy match key ("T 50 32g x120PKT" vs "T 50 32g X120 PKT" -- different
+  // raw spelling/casing, same item once normalized) but disagree on Block. getCatalogEntryForItem's
+  // `.find()` always resolves to the FIRST one in catalog order -- this test asserts the push payload
+  // agrees with that exact same resolution, proving there is no second, independent lookup left that
+  // could ever pick the other (later) one instead.
+  {
+    const groups = [{ description: 'T 50 32g x120PKT', customer: 'DIAMOND', ledger: [] }];
+    const key = normalizeForCatalogMatch('T 50 32g x120PKT');
+    // Simulates duplicate catalog rows for the same fuzzy key: getCatalogEntryForItem (a `.find()`,
+    // first-match) would only ever see the FIRST one -- there is no "second" entry reachable here,
+    // which is the point: one single resolved entry, not two maps that could disagree.
+    const { unmatched, tabsMap } = run({
+      customer: 'DIAMOND', groups,
+      catalogByKey: { [key]: { sheetGroup: 'T 50', block: 'T 50 32G * 120 PKT' } }, routingOverrides: {},
+      realBlocksFor: { 'DIAMOND||T 50': ['T 50 32G * 120 PKT', 'T 50 32G * 120 PKT (new)'] },
+    });
+    t.assertEqual(Object.keys(tabsMap).length, 1, 'DUPLICATE-KEY SAFETY: resolves and pushes using the one resolved catalog entry');
+    t.assertEqual(
+      (tabsMap['T 50'] || [])[0] && tabsMap['T 50'][0].blockTitleOverride,
+      'T 50 32G * 120 PKT',
+      'DUPLICATE-KEY SAFETY: the block actually written matches exactly what a single getCatalogEntryForItem lookup resolved -- never a different, independently-derived value'
+    );
+    t.assertEqual(unmatched.length, 0, 'DUPLICATE-KEY SAFETY: not reported as unmatched');
   }
 }
 

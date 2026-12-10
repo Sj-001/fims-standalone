@@ -4419,30 +4419,26 @@ function FIMSApp() {
   // specific rows it was handed, never this function.
   const buildCustomerSheetPayloadFromRows = (customer, productionRows, dispatchRows, routingOverrides = {}) => {
     const groups = buildStockGroupsFrom(productionRows, dispatchRows).filter(g => g.customer === customer);
-    const sheetGroupByItem = {};
-    const blockByItem = {};
-    productCatalog.filter(c => c.customer === customer).forEach(c => {
-      const key = normalizeForCatalogMatch(c.item);
-      sheetGroupByItem[key] = (c.sheetGroup || c.item || '').trim();
-      if (c.block && c.block.trim()) blockByItem[key] = c.block.trim();
-    });
-    // A tab/block picked on a Pending Review row for an item the catalog didn't already know is
-    // registered into the Product Catalog (registerAliases) at confirm time — but that's an async state
-    // update that hasn't landed yet in THIS render, so the loop above would never see it if this same
-    // action goes straight on to push. Confirmed directly as a real, silent miss: a freshly-routed
-    // production entry got confirmed and simply never sent, with no error, no warning — it just fell
-    // into `unmatched` below as if nothing had been picked for it at all. Layering the just-picked
-    // routing on top here, keyed exactly like the catalog map above, is what makes a routed-and-pushed
-    // row actually go out in the SAME action it was routed in, not just the one after.
-    Object.entries(routingOverrides).forEach(([key, o]) => {
-      sheetGroupByItem[key] = o.sheetGroup;
-      if (o.block) blockByItem[key] = o.block;
-    });
     const unmatched = [];
     const tabsMap = {};
     groups.forEach(g => {
       const key = normalizeForCatalogMatch(g.description);
-      const sheetGroup = sheetGroupByItem[key];
+      // Resolved through the EXACT SAME getCatalogEntryForItem used everywhere else (Pending Review's
+      // own display, and pushPendingRows' stillNeedsPicker gate) — confirmed directly as a real live bug
+      // (2026-12-10): this used to re-derive its own sheetGroup/block lookup here with a plain forEach
+      // over every catalog row for the customer, keyed by fuzzy match with LAST-ONE-WINS. When two
+      // catalog rows happened to share the same fuzzy key (e.g. "T 50 32g x120PKT" vs "T 50 32g X120
+      // PKT" — different raw spelling/casing, same item once normalized) but disagreed on Block,
+      // Pending Review showed whichever row getCatalogEntryForItem's `.find()` hit FIRST (the correct
+      // one), while this forEach silently ended up keyed to whichever row came LAST in the array (the
+      // wrong one, "T 50 32G * 120 PKT (new)") — so the actual push posted to a different block than
+      // what was ever shown on screen, with no warning. Calling the same single lookup function here
+      // removes the second, independent implementation that could ever disagree with it.
+      // A routingOverride (a tab/block just picked or corrected in THIS SAME action — see
+      // pushPendingRows) is a deliberate, just-made choice and always wins over whatever the catalog says.
+      const override = routingOverrides[key];
+      const catalogEntry = getCatalogEntryForItem(customer, g.description);
+      const sheetGroup = (override && override.sheetGroup) || (catalogEntry && (catalogEntry.sheetGroup || catalogEntry.item || '').trim());
       // An item with no catalog match must NEVER get pushed under its own improvised tab — that's
       // exactly what fragmented real customer sheets into one tab per pack-size variant instead of
       // one tab per product category. It's reported in `unmatched` so it's visible and fixable, but
@@ -4452,9 +4448,9 @@ function FIMSApp() {
       if (!sheetGroup) { unmatched.push(g.description || '(blank description)'); return; }
       // blockTitleOverride from the catalog's stored alias->block mapping (see registerAliases) — set
       // automatically here so a wording once routed by hand through the block picker never needs to be
-      // re-picked on a later push; an explicit reviewEdits override (picked fresh in the review UI)
-      // still wins over this, see applyReviewEdits.
-      const catalogBlock = blockByItem[key];
+      // re-picked on a later push; an explicit routingOverride (picked fresh in THIS action) still wins
+      // over this.
+      const catalogBlock = (override && override.block) || (catalogEntry && catalogEntry.block && catalogEntry.block.trim()) || '';
       // A resolved block that doesn't match any real block in the tab is unsafe to silently create —
       // confirmed directly as the actual cause of two separate real duplicate blocks now ("T 50 32G *
       // 120 PKT (new)" vs "...new", purely a punctuation mismatch; "TOOTI FRUTI 28G * 120 PKT" created
@@ -4463,7 +4459,7 @@ function FIMSApp() {
       // new block is created ONLY when a person deliberately assigns it, no exception for "nothing to
       // be ambiguous with yet". Skipped ONLY when this item was JUST explicitly routed in THIS SAME
       // action (routingOverrides) — that's the deliberate, confirmed choice this check defers to.
-      if (!Object.prototype.hasOwnProperty.call(routingOverrides, key)) {
+      if (!override) {
         const effectiveBlockTitle = catalogBlock || g.description || 'Item';
         const realBlocks = getRealBlocksForTab(customer, sheetGroup);
         if (!realBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizeForCatalogMatch(effectiveBlockTitle))) {
