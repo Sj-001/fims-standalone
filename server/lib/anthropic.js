@@ -43,13 +43,22 @@ async function extract(req, res) {
         // model) and no way to force a fixed reasoning length; output_config.effort only nudges the
         // average, it does not cap the worst case. So max_tokens can't be sized to "cover the typical
         // case plus a bit" — a prior 24000 ceiling left only ~500 tokens free after a 23,487-token
-        // thinking draw, truncating the answer (stop_reason: max_tokens) despite effort already being
-        // turned down. Sized here with real margin instead: even a thinking draw well above anything
-        // observed still leaves several thousand tokens free for the JSON answer. This is a hard
-        // generation ceiling per request, not a spending target — billing is for tokens actually
-        // generated, so raising it costs nothing on requests that finish well under it.
+        // thinking draw, truncating the answer (stop_reason: max_tokens). Sized here with real margin
+        // instead: even a thinking draw well above anything observed still leaves several thousand
+        // tokens free for the JSON answer. This is a hard generation ceiling per request, not a
+        // spending target — billing is for tokens actually generated, so raising it costs nothing on
+        // requests that finish well under it.
+        // Dropping effort to 'medium' (an earlier version of this fix) is deliberately NOT used —
+        // confirmed directly as a real regression: on a re-extraction of this same hard page, 11 of 13
+        // rows came back flagged "uncertain" by the model's own confidence check, and several of those
+        // were rows ALREADY correctly in the register, now misread on `pieces` by even a digit — which
+        // silently breaks the Production Register's exact-match dedup (DEDUP_FIELDS.production requires
+        // date+description+pieces to match exactly, no fuzzy tolerance on numbers; see dedupKeyForRow in
+        // client/src/App.jsx) and makes already-recorded rows reappear as "new". Effort trades accuracy
+        // for token spend, and this page already needs every bit of care it can get. max_tokens headroom
+        // alone (above) is what actually fixes the original truncation bug, with no accuracy tradeoff —
+        // so effort is left at this model's own default (omitting output_config entirely means "high").
         max_tokens: 64000,
-        output_config: { effort: 'medium' },
         system: systemPrompt,
         messages: [{
           role: 'user',
