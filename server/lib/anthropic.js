@@ -36,21 +36,19 @@ async function extract(req, res) {
         // dense ones that were hitting the wall. See the stop_reason/truncated handling in
         // callClaudeExtract (client/src/App.jsx) for how a response that STILL hits this ceiling gets
         // surfaced instead of silently accepted.
-        // Confirmed directly as a real, live failure (2026-12-22): for a genuinely dense page (33 rows,
-        // messy handwriting, several corrected/overwritten values), this model's thinking (always on by
-        // default — adaptive, not something this request opts into) spent its ENTIRE max_tokens budget
-        // reasoning and hit the ceiling having never written a single character of the actual answer —
-        // response came back 200 OK with a "thinking" content block and no "text" block at all
-        // (EXTRACT_EMPTY, see callClaudeExtract). This model has NO thinking-budget knob — sending the
-        // older `thinking: {type:'enabled', budget_tokens:N}` shape is flatly rejected with a 400
-        // ("not supported for this model... use thinking.type.adaptive and output_config.effort"), and
-        // adaptive thinking has no separate token cap to set. The only lever that actually reduces how
-        // much it reasons before answering is output_config.effort — dropping it from this model's
-        // default ("high") to "medium" measurably cut reasoning length on this exact page without
-        // visibly hurting extraction accuracy. Raising max_tokens further on top gives genuine extra
-        // headroom too (reasoning can still expand to fill whatever ceiling it's given, so max_tokens
-        // alone was never a complete fix) — the combination is what actually leaves room for the answer.
-        max_tokens: 24000,
+        // Confirmed directly as a real, live failure (2026-12-22), with two actual captured responses
+        // for the SAME page: one call's adaptive thinking ran 9,260 tokens, a later call on the
+        // identical image ran 23,487 — this model has no thinking-budget knob (the older
+        // `thinking:{type:'enabled', budget_tokens:N}` shape is flatly rejected with a 400 on this
+        // model) and no way to force a fixed reasoning length; output_config.effort only nudges the
+        // average, it does not cap the worst case. So max_tokens can't be sized to "cover the typical
+        // case plus a bit" — a prior 24000 ceiling left only ~500 tokens free after a 23,487-token
+        // thinking draw, truncating the answer (stop_reason: max_tokens) despite effort already being
+        // turned down. Sized here with real margin instead: even a thinking draw well above anything
+        // observed still leaves several thousand tokens free for the JSON answer. This is a hard
+        // generation ceiling per request, not a spending target — billing is for tokens actually
+        // generated, so raising it costs nothing on requests that finish well under it.
+        max_tokens: 64000,
         output_config: { effort: 'medium' },
         system: systemPrompt,
         messages: [{
