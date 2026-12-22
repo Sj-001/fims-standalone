@@ -36,7 +36,18 @@ async function extract(req, res) {
         // dense ones that were hitting the wall. See the stop_reason/truncated handling in
         // callClaudeExtract (client/src/App.jsx) for how a response that STILL hits this ceiling gets
         // surfaced instead of silently accepted.
-        max_tokens: 16000,
+        // thinking.budget_tokens caps how much of max_tokens the model's own internal reasoning is
+        // allowed to spend — confirmed directly as a real, live failure (2026-12-22): without this cap,
+        // a genuinely dense page (33 rows, messy handwriting, several corrected/overwritten values) made
+        // the model spend its ENTIRE max_tokens budget on reasoning and stop at max_tokens having never
+        // written a single character of the actual answer — response came back 200 OK with a "thinking"
+        // content block and no "text" block at all (EXTRACT_EMPTY, see callClaudeExtract). Raising
+        // max_tokens alone doesn't fix this on its own — reasoning can just as easily expand to fill
+        // whatever ceiling it's given. Capping the thinking budget below max_tokens guarantees at least
+        // (max_tokens - budget_tokens) tokens are always left over for the real text/JSON answer, no
+        // matter how much the model wants to reason first.
+        max_tokens: 24000,
+        thinking: { type: 'enabled', budget_tokens: 10000 },
         system: systemPrompt,
         messages: [{
           role: 'user',
