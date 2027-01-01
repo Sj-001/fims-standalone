@@ -1140,7 +1140,17 @@ const normalizeTabKey = (name) => {
   // the other, so the two never converged and a real, already-existing block was refused as if it were
   // an unauthorized new one. Matches the client's own normalizeForCatalogMatch, which already uses this
   // same lookahead for exactly this reason.
-  s = s.replace(/[x×*]\s*\d+\s*(pkt|pkts|ppkt|ppkts|pcs|nos|ctn|ctns|box|boxes|bag|bags|unit|units)\.?(?=[^\d]*$)/i, '').trim();
+  //
+  // The unit word itself is now OPTIONAL — confirmed directly as another real, live push refusal: the
+  // register read "Blacko 32g x120 (New)" (the person wrote the "(New)" qualifier but dropped "PKT"
+  // entirely) while the real existing block was titled "BLACKO 32G * 120pkt (new)". With the unit word
+  // required, "x120" here had no adjacent unit word to match against (only "(New)" follows, not "pkt"),
+  // so it never got stripped at all, and the two keys never converged. This rule only ever removes the
+  // multiplier symbol + digits themselves — never the unit word (when present) or anything after it — so
+  // making the unit word optional still can't reintroduce the "x120 new" -> "blacko32g" bug above: a
+  // trailing qualifier like "new"/"(new)" is always left fully intact in the output either way, it's only
+  // ever the digits immediately after x/×/* that get removed.
+  s = s.replace(/[x×*]\s*\d+\s*(pkt|pkts|ppkt|ppkts|pcs|nos|ctn|ctns|box|boxes|bag|bags|unit|units)?\.?(?=[^\d]*$)/i, '').trim();
   // Trailing "60 PKT" / "60pkt" style pack-count with NO multiplier symbol — ambiguous in general (a
   // bare number+word could be a real product code, e.g. "N200 Jumbo"), so only strip a known list of
   // packaging-unit words here rather than any word.

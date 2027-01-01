@@ -63,4 +63,15 @@ t.assertEqual(normalizeTabKey('8 nos.'), normalizeTabKey('8 NOS'), 'BARE NUMBER+
 // --- Regression: the rule still strips genuine trailing pack-count noise when something real precedes it ---
 t.assertEqual(normalizeTabKey('Golden Cap 65g 120 NOS'), normalizeTabKey('Golden Cap 65g'), 'REGR: trailing bare pack-count is still stripped when it is noise on top of a real name');
 
+// *** THE EXACT REPORTED CASE (real live push refusal, DIAMOND): the register read "Blacko 32g x120
+// (New)" (no unit word between the pack count and the "(New)" qualifier) while the real existing block
+// was titled "BLACKO 32G * 120pkt (new)". Because the old rule required a known unit word immediately
+// after the digits, and none was adjacent here (only "(New)" follows), "x120" never got stripped and the
+// two keys never converged -- a real, already-existing block was refused as an unauthorized new one. ***
+t.assertEqual(normalizeTabKey('Blacko 32g x120 (New)'), normalizeTabKey('BLACKO 32G * 120pkt (new)'), 'BARE MULTIPLIER, NO UNIT WORD: "x120 (New)" with no unit word still matches the real "* 120pkt (new)" block');
+t.assertNotEqual(normalizeTabKey('Blacko 32g x120 (New)'), normalizeTabKey('BLACKO 32G'), 'BARE MULTIPLIER, NO UNIT WORD: the "(New)" variant still stays distinct from the plain base block');
+// --- Regression: the previously-fixed "x120 new" vs "Blacko 32g" collision (the bug this optional-unit-
+// word change could have reintroduced) still does not happen -- the qualifier is preserved, not erased ---
+t.assertNotEqual(normalizeTabKey('Blacko 32g x120 new'), normalizeTabKey('Blacko 32g'), 'REGR: "x120 new" variant still stays distinct from the base "Blacko 32g" item');
+
 module.exports = t.summary();
