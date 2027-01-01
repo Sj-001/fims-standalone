@@ -1144,7 +1144,14 @@ const normalizeTabKey = (name) => {
   // Trailing "60 PKT" / "60pkt" style pack-count with NO multiplier symbol — ambiguous in general (a
   // bare number+word could be a real product code, e.g. "N200 Jumbo"), so only strip a known list of
   // packaging-unit words here rather than any word.
-  s = s.replace(/\d+\s*(pkt|pkts|ppkt|ppkts|pcs|nos|ctn|ctns|box|boxes|bag|bags|unit|units)\.?\s*$/i, '').trim();
+  //
+  // NEVER strip this down to an empty string — confirmed directly as a real misroute on a live customer
+  // Sheet (MAHESHWARI CAP): two genuinely distinct, pre-existing blocks titled exactly "8 NOS" and "9
+  // NOS" both normalized to "" (the whole title IS just a number + a whitelisted unit word, with nothing
+  // else to strip down to), so both collapsed to the same key and one silently absorbed writes meant for
+  // the other. When the match would consume the ENTIRE string, the number+unit-word isn't pack-count
+  // noise on top of a real name — it IS the whole name — so it's left untouched instead.
+  s = s.replace(/\d+\s*(pkt|pkts|ppkt|ppkts|pcs|nos|ctn|ctns|box|boxes|bag|bags|unit|units)\.?\s*$/i, (m, _unit, offset) => (offset === 0 ? m : '')).trim();
   // Unit spelling: "65GM" and "65g" mean the same thing.
   s = s.replace(/(\d)\s*gm\b/gi, '$1g');
   // Blanket "pkt"/"pkts" strip, wherever it appears — not just trailing-with-a-digit-prefix like the

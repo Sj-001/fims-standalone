@@ -4660,9 +4660,9 @@ function FIMSApp() {
   // specific item's block genuinely isn't there" — getRealBlocksForTab itself can't tell these apart,
   // since reviewByCustomer[customer] being undefined (never fetched) and a loaded-but-genuinely-empty
   // tab both end up as []. Display-layer only: never used by anything that actually decides what gets
-  // written to a Sheet (buildCustomerSheetPayloadFromRows' own check and verifyAgainstFreshBlocks are
-  // untouched, and stay the real, final word on that). This exists so Pending Review can show "still
-  // checking" instead of prematurely rendering "needs your input" for an item that would have matched
+  // written to a Sheet (buildCustomerSheetPayloadFromRows' own check, and the server's own
+  // authorizeTabPlansForPush, are untouched and stay the real, final word on that). This exists so
+  // Pending Review can show "still checking" instead of prematurely rendering "needs your input" for an item that would have matched
   // fine the moment the real data actually arrived — confirmed directly: a customer's entire pending
   // list showed every single row as needing a manual pick, including ones with a perfectly good,
   // previously-used catalog mapping, purely because the page had been open a few seconds, not because
@@ -5120,63 +5120,14 @@ function FIMSApp() {
       return { verifiedIndexes: [], mirrorRows: null };
     }
   };
-  // FAILS CLOSED, never open — confirmed directly as a real, live gap (2026-11-21): this used to return
-  // `{ safeItemGroups: itemGroups, newlyUnmatched: [] }` (the UNVERIFIED original list, completely
-  // untouched) whenever the fresh check itself couldn't complete — a non-ok HTTP response, a malformed
-  // body, or a thrown exception, exactly what a Google Sheets API quota error produces. The one function
-  // whose entire job is "double-check nothing unsafe slips through, using data fetched right now"
-  // responded to its own inability to fetch that data by skipping the check ENTIRELY rather than
-  // refusing to proceed — a direct violation of "a new block is never created automatically, no matter
-  // what, no matter at what stage." A transient failure here must never be silently equivalent to "looks
-  // safe": every non-exempt variant is now treated as unverified and excluded (stays pending, surfaced
-  // to the person to retry once the real Sheet can actually be checked) — only variants the person
-  // JUST explicitly picked in this exact action (exemptBlockTitles) are still let through, since those
-  // never depended on this fetch succeeding in the first place.
-  const verifyAgainstFreshBlocks = async (customer, itemGroups, exemptBlockTitles) => {
-    const sheetId = getCustomerSheetId(customer).trim();
-    if (!sheetId || !itemGroups.length) return { safeItemGroups: itemGroups, newlyUnmatched: [] };
-    const failClosed = () => {
-      const newlyUnmatched = [];
-      const safeItemGroups = itemGroups.map(g => {
-        const safeVariants = (g.variants || []).filter(v => {
-          const effectiveTitle = v.blockTitleOverride || v.title || '';
-          const isExempt = exemptBlockTitles.has(normalizeForCatalogMatch(effectiveTitle));
-          if (!isExempt) newlyUnmatched.push(v.title || '(blank description)');
-          return isExempt;
-        });
-        return { ...g, variants: safeVariants };
-      }).filter(g => (g.variants || []).length > 0);
-      return { safeItemGroups, newlyUnmatched };
-    };
-    try {
-      const res = await fetch('/api/customer-sheets/preview', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ spreadsheetId: sheetId, itemGroups }),
-      });
-      if (!res.ok) return failClosed();
-      const data = await res.json().catch(() => ({}));
-      if (!data.ok || !Array.isArray(data.tabs)) return failClosed();
-      const newlyUnmatched = [];
-      // No "tab has zero real blocks yet, so a first block is fine" exception here either — per
-      // explicit instruction, a new block is only ever created when a person deliberately assigned it
-      // (routingOverrides/exemptBlockTitles), never as an automatic fallback for a genuinely empty tab.
-      const safeItemGroups = itemGroups.map((g, gi) => {
-        const freshRealBlocks = (data.tabs[gi] && data.tabs[gi].existingBlockTitles) || [];
-        const safeVariants = (g.variants || []).filter(v => {
-          const effectiveTitle = v.blockTitleOverride || v.title || '';
-          const normalizedTitle = normalizeForCatalogMatch(effectiveTitle);
-          if (exemptBlockTitles.has(normalizedTitle)) return true;
-          const isSafe = freshRealBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizedTitle);
-          if (!isSafe) newlyUnmatched.push(v.title || '(blank description)');
-          return isSafe;
-        });
-        return { ...g, variants: safeVariants };
-      }).filter(g => (g.variants || []).length > 0);
-      return { safeItemGroups, newlyUnmatched };
-    } catch (e) {
-      return failClosed();
-    }
-  };
+  // Per explicit instruction, there is no client-side re-check of an already-approved row's destination
+  // right before push (previously verifyAgainstFreshBlocks, a synchronously-fresh re-fetch-and-rematch
+  // pass) — once a row's mapping is shown in the preview and confirmed, it goes to exactly that
+  // destination. The server's own authorizeTabPlansForPush (sheets.js) is the single remaining guard
+  // against a genuinely NEW, unauthorized block being created, and runs regardless of what the client
+  // believes — it was added later specifically to make that guarantee hold "no matter what reaches this
+  // endpoint, not just when the client happens to behave" (see its own comment), which is what made this
+  // client-side pass redundant for that purpose.
   const pushInFlightRef = useRef(new Set());
   const pushQueuedRef = useRef(new Map()); // customer -> { productionRows, dispatchRows, routingOverrides, onConfirmedFns } waiting their turn
   // THE LIVE BUG, confirmed directly against a real customer's Sheet: a row queued here because a push
@@ -5228,23 +5179,19 @@ function FIMSApp() {
     // applied on top of exactly the rows this call was given), so what gets written always matches
     // exactly what was just confirmed — never anything else outstanding for this customer.
     const { itemGroups: syncItemGroups, unmatched: syncUnmatched } = getEditedPayloadFromRows(customer, productionRows, dispatchRows, routingOverrides);
-    // See verifyAgainstFreshBlocks' own comment -- a second, synchronously-fresh pass of the same real-
-    // vs-resolved-block check, right before anything is actually written, closing the race window the
-    // first (necessarily cache-dependent) pass above can't close on its own.
-    const exemptBlockTitles = new Set(Object.values(routingOverrides).map(o => normalizeForCatalogMatch(o.block || '')).filter(Boolean));
+    // Per explicit instruction: once a row's destination has been shown in the preview and approved
+    // (by confirming it, or by a manual Tab/Block pick), push sends it to EXACTLY that destination —
+    // no second, client-side re-check right before the write that could pull an already-approved row
+    // back out as "unmatched". The server's own authorizeTabPlansForPush (sheets.js) is the one place
+    // left that can refuse a write, and only for a genuinely NEW block with no matching exemption —
+    // it never silently redirects an approved row to a different existing block.
+    const itemGroups = syncItemGroups;
+    const unmatched = syncUnmatched;
     // Raw (not client-normalized) titles — the server has its own normalizer (normalizeTabKey) for its
     // own equivalent exemption check, see pushCustomerSheet's own comment. Sent alongside every push so
     // that check is never the one thing standing between a client-side bug and a block getting created
     // with nobody having actually approved it.
     const exemptBlockTitlesRaw = Object.values(routingOverrides).map(o => (o.block || '').trim()).filter(Boolean);
-    const { safeItemGroups: itemGroups, newlyUnmatched } = await verifyAgainstFreshBlocks(customer, syncItemGroups, exemptBlockTitles);
-    const unmatched = Array.from(new Set([...syncUnmatched, ...newlyUnmatched]));
-    // newlyUnmatched means the cached reviewByCustomer data (what made Pending Review show this item as
-    // already matched, no picker) disagreed with the real Sheet just now — i.e. that cache was wrong.
-    // Re-fetch it right away (not awaited — this is a correction for the NEXT render, not something this
-    // push needs to wait on) so Pending Review stops showing the same stale "matched" lie the moment this
-    // row goes back to being genuinely pending below.
-    if (newlyUnmatched.length) refreshReview(customer);
     // "Items" in this message means individual dated entries, not products/variants — confirmed
     // directly as confusing wording once before: counting itemGroups (products) instead of entries made
     // "Sent 8 items" read as if only 8 things total existed, when it actually meant "8 different

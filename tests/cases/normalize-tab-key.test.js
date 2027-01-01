@@ -51,4 +51,16 @@ t.assertEqual(normalizeTabKey('Blacko 32g x120 new'), normalizeTabKey('Blacko 32
 t.assertNotEqual(normalizeTabKey('Blacko 32g x120 new'), normalizeTabKey('Blacko 32g'), 'REGR: "x120 new" variant still stays distinct from the base "Blacko 32g" item');
 t.assertEqual(normalizeTabKey('65GM x 70 pkt'), normalizeTabKey('65g'), 'REGR: gm->g + trailing pack-count-with-unit stripping still works');
 
+// *** THE EXACT REPORTED CASE (real live misroute, MAHESHWARI CAP): two genuinely distinct, pre-existing
+// blocks titled exactly "8 NOS" and "9 NOS" both normalized to "" (the whole title IS just a number plus
+// a whitelisted unit word, nothing else to strip down to) -- colliding on the same key, so a push
+// approved in the preview for "9 NOS" could silently land in "8 NOS" instead. A title that's PURELY
+// "<number> <unit-word>" is now left untouched instead of emptied. ***
+t.assertNotEqual(normalizeTabKey('8 NOS'), normalizeTabKey('9 NOS'), 'BARE NUMBER+UNIT: "8 NOS" and "9 NOS" no longer collide on an empty key');
+t.assertTrue(normalizeTabKey('8 NOS').length > 0, 'BARE NUMBER+UNIT: a title that is purely a number + unit word is never stripped to empty');
+t.assertEqual(normalizeTabKey('8 NOS'), normalizeTabKey('8NOS'), 'BARE NUMBER+UNIT: still collapses whitespace/punctuation variants of the same bare title');
+t.assertEqual(normalizeTabKey('8 nos.'), normalizeTabKey('8 NOS'), 'BARE NUMBER+UNIT: still case/period-insensitive for the same bare title');
+// --- Regression: the rule still strips genuine trailing pack-count noise when something real precedes it ---
+t.assertEqual(normalizeTabKey('Golden Cap 65g 120 NOS'), normalizeTabKey('Golden Cap 65g'), 'REGR: trailing bare pack-count is still stripped when it is noise on top of a real name');
+
 module.exports = t.summary();
