@@ -24,7 +24,7 @@ function loadAddRows(registerState, persisted) {
   const applyAbbreviationsBlock = extractBlock(APP_JSX, 'const applyAbbreviations = (s) => {', (l) => l.trim() === '};');
   const normalizeForCatalogMatchBlock = extractBlock(
     APP_JSX,
-    'const normalizeForCatalogMatch = (s) => applyAbbreviations(s || \'\')',
+    "const normalizeForCatalogMatch = (s) => applyAbbreviations(s || '')",
     ".replace(/[^a-z0-9]/g, '');"
   );
   const blankWildcardFieldsBlock = extractLine(APP_JSX, 'const BLANK_WILDCARD_DEDUP_FIELDS = {');

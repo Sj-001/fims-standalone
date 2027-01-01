@@ -26,8 +26,8 @@ function loadComputeVerifiedIndexes() {
     'const computeVerifiedIndexesFromMirror = (wireItemGroups, mirrorRows) => {',
     (l) => l.trim() === '};',
   );
-  const normalizeForCatalogMatch = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
-  return buildFromSource(block, 'computeVerifiedIndexesFromMirror', ['normalizeForCatalogMatch'], [normalizeForCatalogMatch]);
+  const normalizeForBlockMatch = (s) => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return buildFromSource(block, 'computeVerifiedIndexesFromMirror', ['normalizeForBlockMatch'], [normalizeForBlockMatch]);
 }
 
 // A single-variant, single-row tab claiming only production (dispatch null) -- the exact live shape.

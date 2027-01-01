@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { normalizeBlockMatchKey } from '../../shared/blockMatchKey.js';
 import {
   Upload, Image as ImageIcon, Package, Boxes, Search, Truck, ClipboardList,
   FileSpreadsheet, Download, CheckCircle2, XCircle, Trash2, Loader2,
@@ -4078,7 +4079,7 @@ function FIMSApp() {
       const tabBlockDraft = stillNeedsPicker ? pendingTabBlockForms[r.id] : undefined;
       const draftSheetGroup = (tabBlockDraft && tabBlockDraft.sheetGroup || '').trim();
       if (draftSheetGroup) {
-        const key = normalizeForCatalogMatch(r.description || '');
+        const key = normalizeForBlockMatch(r.description || '');
         bucket.routingOverrides[key] = { sheetGroup: draftSheetGroup, block: (tabBlockDraft.block || r.description || '').trim() };
       }
       // The Sheet tab / Block cells stay editable even once a row is already correctly catalog-matched
@@ -4089,7 +4090,7 @@ function FIMSApp() {
       const manualOverride = manualTabBlockOverrides[r.id];
       const manualSheetGroup = (manualOverride && manualOverride.sheetGroup || '').trim();
       if (!stillNeedsPicker && manualSheetGroup) {
-        const key = normalizeForCatalogMatch(r.description || '');
+        const key = normalizeForBlockMatch(r.description || '');
         bucket.routingOverrides[key] = { sheetGroup: manualSheetGroup, block: (manualOverride.block || r.description || '').trim() };
       }
     });
@@ -4114,8 +4115,8 @@ function FIMSApp() {
         // exactly as it was: still pending, still visible, still showing the Tab/Block picker, never
         // silently confirmed.
         const commitAll = (unmatchedDescriptions = []) => {
-          const skip = new Set((unmatchedDescriptions || []).map(d => normalizeForCatalogMatch(d)));
-          commits.forEach(({ description, run }) => { if (!skip.has(normalizeForCatalogMatch(description))) run(); });
+          const skip = new Set((unmatchedDescriptions || []).map(d => normalizeForBlockMatch(d)));
+          commits.forEach(({ description, run }) => { if (!skip.has(normalizeForBlockMatch(description))) run(); });
         };
         // No Sheet linked yet — nothing to push to, so there's no confirm() dialog to gate on; commit
         // straight away, exactly like before. Only the "there IS a Sheet, and a push dialog is about to
@@ -4340,6 +4341,17 @@ function FIMSApp() {
   // (or "×<digits>") ONLY at the end of the string, so it's safe against catalog items whose own name
   // legitimately ends in a pack count written the OTHER way round ("64gm * 60pkt", "32g*144pkt" —
   // neither has a literal "x" immediately before the trailing digits, so neither is touched).
+  // Purely client-side: used for register-row dedup (rowsMatchForDedup, looseDateDescKey, ...) and
+  // customer-mapping keyword fallback (matchCustomer) — deciding whether two REGISTER ROWS are the
+  // same real-world entry, or whether a handwritten description matches a taught mapping keyword.
+  // Neither of those has any server counterpart to agree or disagree with, so this stays its own,
+  // narrower normalization, deliberately NOT sharing the more aggressive block-matching rules below
+  // (confirmed directly: pulling in the server's "burst"-stripping rule here, via a first attempt at
+  // unification, collapsed "CREAM 60G*70PKT" and "Cream Burst 60g x70 Packet" into a prefix
+  // relationship that made rowsMatchForDedup silently treat a same-date/quantity, differently-read
+  // CREAM row as an exact duplicate instead of flagging it for a person to check — a real regression
+  // introduced by a WIDER, not narrower, blast radius than this function needs). See
+  // normalizeForBlockMatch below for the function that DOES need to agree with the server.
   const normalizeForCatalogMatch = (s) => applyAbbreviations(s || '')
     .toLowerCase()
     // "pkt"/"pkt." is pure packaging noise (pack-count units), not part of an item's identity — strip
@@ -4372,6 +4384,20 @@ function FIMSApp() {
     .replace(/(\d)\s*gm\b/g, '$1g')
     .replace(/\bcont\.?\b/g, 'container')
     .replace(/[^a-z0-9]/g, '');
+  // Used ONLY for deciding whether a resolved block/tab name matches a REAL, already-existing block —
+  // catalog lookup (getCatalogEntryForItem), the real-block-exists check (isCatalogEntryBlockReal,
+  // buildCustomerSheetPayloadFromRows), and post-push mirror verification (computeVerifiedIndexesFrom
+  // Mirror) — every one of which has a server-side counterpart that must agree (authorizeTabPlansFor
+  // Push, via normalizeTabKey). This used to be its own, separately-written copy of that idea, kept
+  // only here, different from the server's — and the two drifted apart more than once, each time as a
+  // real, live incident: Pending Review would show a row as correctly mapped using this function's
+  // old rules, then the actual push would refuse it using the server's different rules, or vice versa
+  // (confirmed real cases: "T 50 32G * 120 PKT" vs "...PKT (new)", "8 NOS" vs "9 NOS", "Blacko 32g
+  // x120 (New)" vs "BLACKO 32G * 120pkt (new)"). Both sides now call the exact same
+  // shared/blockMatchKey.js function, so preview and push can never disagree about a match again —
+  // user-editable abbreviations (Settings) are still applied first, client-side only, since the
+  // server never sees raw abbreviated text as a candidate block title on its own.
+  const normalizeForBlockMatch = (s) => normalizeBlockMatchKey(applyAbbreviations(s || ''));
   // The Product Catalog entry (if any) a description already resolves to for this customer — i.e.
   // where it would land on push without needing a Sheet tab/Block picked for it anywhere. Used both to
   // decide whether the Pending Review tables need to show the tab/block picker for a row at confirm
@@ -4379,8 +4405,8 @@ function FIMSApp() {
   // already known, to actually show what it's routed to instead of just a blank dash.
   const getCatalogEntryForItem = (customer, description) => {
     if (!customer || customer === 'Unassigned') return null;
-    const key = normalizeForCatalogMatch(description || '');
-    return productCatalog.find(c => c.customer === customer && normalizeForCatalogMatch(c.item) === key) || null;
+    const key = normalizeForBlockMatch(description || '');
+    return productCatalog.find(c => c.customer === customer && normalizeForBlockMatch(c.item) === key) || null;
   };
   // Whether a catalog entry's resolved block (or, when block is blank, the item's own description —
   // see "blank = same as item name" on the Known Product Catalog) actually corresponds to a REAL block
@@ -4404,7 +4430,7 @@ function FIMSApp() {
     if (!catalogEntry) return true; // irrelevant — the caller already treats a missing entry as needing the picker
     const effectiveBlockTitle = (catalogEntry.block && catalogEntry.block.trim()) || description || '';
     const realBlocks = getRealBlocksForTab(customer, catalogEntry.sheetGroup);
-    return realBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizeForCatalogMatch(effectiveBlockTitle));
+    return realBlocks.some(rb => normalizeForBlockMatch(rb) === normalizeForBlockMatch(effectiveBlockTitle));
   };
   // Every real customer Sheet writes dates as dot-separated D.M.YY ("5.1.24", "26.1.24") — never with
   // Rows land in the ledger already dot-formatted now (normalizeDateToDots runs at extraction time,
@@ -4422,7 +4448,7 @@ function FIMSApp() {
     const unmatched = [];
     const tabsMap = {};
     groups.forEach(g => {
-      const key = normalizeForCatalogMatch(g.description);
+      const key = normalizeForBlockMatch(g.description);
       // Resolved through the EXACT SAME getCatalogEntryForItem used everywhere else (Pending Review's
       // own display, and pushPendingRows' stillNeedsPicker gate) — confirmed directly as a real live bug
       // (2026-12-10): this used to re-derive its own sheetGroup/block lookup here with a plain forEach
@@ -4462,7 +4488,7 @@ function FIMSApp() {
       if (!override) {
         const effectiveBlockTitle = catalogBlock || g.description || 'Item';
         const realBlocks = getRealBlocksForTab(customer, sheetGroup);
-        if (!realBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizeForCatalogMatch(effectiveBlockTitle))) {
+        if (!realBlocks.some(rb => normalizeForBlockMatch(rb) === normalizeForBlockMatch(effectiveBlockTitle))) {
           unmatched.push(g.description || '(blank description)');
           return;
         }
@@ -4660,9 +4686,9 @@ function FIMSApp() {
   // specific item's block genuinely isn't there" — getRealBlocksForTab itself can't tell these apart,
   // since reviewByCustomer[customer] being undefined (never fetched) and a loaded-but-genuinely-empty
   // tab both end up as []. Display-layer only: never used by anything that actually decides what gets
-  // written to a Sheet (buildCustomerSheetPayloadFromRows' own check and verifyAgainstFreshBlocks are
-  // untouched, and stay the real, final word on that). This exists so Pending Review can show "still
-  // checking" instead of prematurely rendering "needs your input" for an item that would have matched
+  // written to a Sheet (buildCustomerSheetPayloadFromRows' own check, and the server's own
+  // authorizeTabPlansForPush, are untouched and stay the real, final word on that). This exists so
+  // Pending Review can show "still checking" instead of prematurely rendering "needs your input" for an item that would have matched
   // fine the moment the real data actually arrived — confirmed directly: a customer's entire pending
   // list showed every single row as needing a manual pick, including ones with a perfectly good,
   // previously-used catalog mapping, purely because the page had been open a few seconds, not because
@@ -5063,7 +5089,7 @@ function FIMSApp() {
   // date+quantity real-world-identity test DEDUP_FIELDS already uses everywhere else in this app for
   // exactly this question ("is this genuinely the same entry"), not a new one invented just for this.
   const computeVerifiedIndexesFromMirror = (wireItemGroups, mirrorRows) => {
-    const norm = (s) => normalizeForCatalogMatch(String(s || ''));
+    const norm = (s) => normalizeForBlockMatch(String(s || ''));
     const byTabBlockDate = new Map();
     (mirrorRows || []).forEach(r => {
       const key = `${norm(r.sheetTab)}||${norm(r.block)}||${String(r.date || '').trim().toLowerCase()}`;
@@ -5120,63 +5146,14 @@ function FIMSApp() {
       return { verifiedIndexes: [], mirrorRows: null };
     }
   };
-  // FAILS CLOSED, never open — confirmed directly as a real, live gap (2026-11-21): this used to return
-  // `{ safeItemGroups: itemGroups, newlyUnmatched: [] }` (the UNVERIFIED original list, completely
-  // untouched) whenever the fresh check itself couldn't complete — a non-ok HTTP response, a malformed
-  // body, or a thrown exception, exactly what a Google Sheets API quota error produces. The one function
-  // whose entire job is "double-check nothing unsafe slips through, using data fetched right now"
-  // responded to its own inability to fetch that data by skipping the check ENTIRELY rather than
-  // refusing to proceed — a direct violation of "a new block is never created automatically, no matter
-  // what, no matter at what stage." A transient failure here must never be silently equivalent to "looks
-  // safe": every non-exempt variant is now treated as unverified and excluded (stays pending, surfaced
-  // to the person to retry once the real Sheet can actually be checked) — only variants the person
-  // JUST explicitly picked in this exact action (exemptBlockTitles) are still let through, since those
-  // never depended on this fetch succeeding in the first place.
-  const verifyAgainstFreshBlocks = async (customer, itemGroups, exemptBlockTitles) => {
-    const sheetId = getCustomerSheetId(customer).trim();
-    if (!sheetId || !itemGroups.length) return { safeItemGroups: itemGroups, newlyUnmatched: [] };
-    const failClosed = () => {
-      const newlyUnmatched = [];
-      const safeItemGroups = itemGroups.map(g => {
-        const safeVariants = (g.variants || []).filter(v => {
-          const effectiveTitle = v.blockTitleOverride || v.title || '';
-          const isExempt = exemptBlockTitles.has(normalizeForCatalogMatch(effectiveTitle));
-          if (!isExempt) newlyUnmatched.push(v.title || '(blank description)');
-          return isExempt;
-        });
-        return { ...g, variants: safeVariants };
-      }).filter(g => (g.variants || []).length > 0);
-      return { safeItemGroups, newlyUnmatched };
-    };
-    try {
-      const res = await fetch('/api/customer-sheets/preview', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, credentials: 'include',
-        body: JSON.stringify({ spreadsheetId: sheetId, itemGroups }),
-      });
-      if (!res.ok) return failClosed();
-      const data = await res.json().catch(() => ({}));
-      if (!data.ok || !Array.isArray(data.tabs)) return failClosed();
-      const newlyUnmatched = [];
-      // No "tab has zero real blocks yet, so a first block is fine" exception here either — per
-      // explicit instruction, a new block is only ever created when a person deliberately assigned it
-      // (routingOverrides/exemptBlockTitles), never as an automatic fallback for a genuinely empty tab.
-      const safeItemGroups = itemGroups.map((g, gi) => {
-        const freshRealBlocks = (data.tabs[gi] && data.tabs[gi].existingBlockTitles) || [];
-        const safeVariants = (g.variants || []).filter(v => {
-          const effectiveTitle = v.blockTitleOverride || v.title || '';
-          const normalizedTitle = normalizeForCatalogMatch(effectiveTitle);
-          if (exemptBlockTitles.has(normalizedTitle)) return true;
-          const isSafe = freshRealBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizedTitle);
-          if (!isSafe) newlyUnmatched.push(v.title || '(blank description)');
-          return isSafe;
-        });
-        return { ...g, variants: safeVariants };
-      }).filter(g => (g.variants || []).length > 0);
-      return { safeItemGroups, newlyUnmatched };
-    } catch (e) {
-      return failClosed();
-    }
-  };
+  // Per explicit instruction, there is no client-side re-check of an already-approved row's destination
+  // right before push (previously verifyAgainstFreshBlocks, a synchronously-fresh re-fetch-and-rematch
+  // pass) — once a row's mapping is shown in the preview and confirmed, it goes to exactly that
+  // destination. The server's own authorizeTabPlansForPush (sheets.js) is the single remaining guard
+  // against a genuinely NEW, unauthorized block being created, and runs regardless of what the client
+  // believes — it was added later specifically to make that guarantee hold "no matter what reaches this
+  // endpoint, not just when the client happens to behave" (see its own comment), which is what made this
+  // client-side pass redundant for that purpose.
   const pushInFlightRef = useRef(new Set());
   const pushQueuedRef = useRef(new Map()); // customer -> { productionRows, dispatchRows, routingOverrides, onConfirmedFns } waiting their turn
   // THE LIVE BUG, confirmed directly against a real customer's Sheet: a row queued here because a push
@@ -5228,23 +5205,19 @@ function FIMSApp() {
     // applied on top of exactly the rows this call was given), so what gets written always matches
     // exactly what was just confirmed — never anything else outstanding for this customer.
     const { itemGroups: syncItemGroups, unmatched: syncUnmatched } = getEditedPayloadFromRows(customer, productionRows, dispatchRows, routingOverrides);
-    // See verifyAgainstFreshBlocks' own comment -- a second, synchronously-fresh pass of the same real-
-    // vs-resolved-block check, right before anything is actually written, closing the race window the
-    // first (necessarily cache-dependent) pass above can't close on its own.
-    const exemptBlockTitles = new Set(Object.values(routingOverrides).map(o => normalizeForCatalogMatch(o.block || '')).filter(Boolean));
+    // Per explicit instruction: once a row's destination has been shown in the preview and approved
+    // (by confirming it, or by a manual Tab/Block pick), push sends it to EXACTLY that destination —
+    // no second, client-side re-check right before the write that could pull an already-approved row
+    // back out as "unmatched". The server's own authorizeTabPlansForPush (sheets.js) is the one place
+    // left that can refuse a write, and only for a genuinely NEW block with no matching exemption —
+    // it never silently redirects an approved row to a different existing block.
+    const itemGroups = syncItemGroups;
+    const unmatched = syncUnmatched;
     // Raw (not client-normalized) titles — the server has its own normalizer (normalizeTabKey) for its
     // own equivalent exemption check, see pushCustomerSheet's own comment. Sent alongside every push so
     // that check is never the one thing standing between a client-side bug and a block getting created
     // with nobody having actually approved it.
     const exemptBlockTitlesRaw = Object.values(routingOverrides).map(o => (o.block || '').trim()).filter(Boolean);
-    const { safeItemGroups: itemGroups, newlyUnmatched } = await verifyAgainstFreshBlocks(customer, syncItemGroups, exemptBlockTitles);
-    const unmatched = Array.from(new Set([...syncUnmatched, ...newlyUnmatched]));
-    // newlyUnmatched means the cached reviewByCustomer data (what made Pending Review show this item as
-    // already matched, no picker) disagreed with the real Sheet just now — i.e. that cache was wrong.
-    // Re-fetch it right away (not awaited — this is a correction for the NEXT render, not something this
-    // push needs to wait on) so Pending Review stops showing the same stale "matched" lie the moment this
-    // row goes back to being genuinely pending below.
-    if (newlyUnmatched.length) refreshReview(customer);
     // "Items" in this message means individual dated entries, not products/variants — confirmed
     // directly as confusing wording once before: counting itemGroups (products) instead of entries made
     // "Sent 8 items" read as if only 8 things total existed, when it actually meant "8 different

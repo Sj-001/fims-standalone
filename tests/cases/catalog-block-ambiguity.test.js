@@ -17,7 +17,7 @@ const { makeRecorder } = require('../lib/assert');
 
 const APP_JSX = path.join(__dirname, '..', '..', 'client', 'src', 'App.jsx');
 
-const normalizeForCatalogMatch = (s) => String(s || '')
+const normalizeForBlockMatch = (s) => String(s || '')
   .toLowerCase()
   .replace(/pkt\.?/g, '')
   .replace(/\s*[x×*]\s*\d+\s*$/i, '')
@@ -36,12 +36,12 @@ const t = makeRecorder('catalog-block-ambiguity');
   );
   function run(customer, catalogEntry, description, realBlocksFor) {
     const getRealBlocksForTab = (c, sg) => realBlocksFor[`${c}||${sg}`] || [];
-    const fn = buildFromSource(block, 'isCatalogEntryBlockReal', ['getRealBlocksForTab', 'normalizeForCatalogMatch'], [getRealBlocksForTab, normalizeForCatalogMatch]);
+    const fn = buildFromSource(block, 'isCatalogEntryBlockReal', ['getRealBlocksForTab', 'normalizeForBlockMatch'], [getRealBlocksForTab, normalizeForBlockMatch]);
     return fn(customer, catalogEntry, description);
   }
 
   // *** THE EXACT REPORTED CASE ***: catalog points at "T 50 32G * 120 PKT new" (no parens), real tab
-  // only has "T 50 32G * 120 PKT (new)" (with parens) -- normalizeForCatalogMatch strips all
+  // only has "T 50 32G * 120 PKT (new)" (with parens) -- normalizeForBlockMatch strips all
   // punctuation, so these DO match once compared properly.
   t.assertEqual(
     run('DIAMOND', { sheetGroup: 'T 50', block: 'T 50 32G * 120 PKT new' }, 'irrelevant',
@@ -84,28 +84,28 @@ const t = makeRecorder('catalog-block-ambiguity');
   // this test actually catch that class of bug instead of silently assuming the two never diverge.
   function run({ customer, groups, catalogByKey, routingOverrides, realBlocksFor }) {
     const getRealBlocksForTab = (c, sg) => realBlocksFor[`${c}||${sg}`] || [];
-    const getCatalogEntryForItem = (c, description) => (catalogByKey || {})[normalizeForCatalogMatch(description)] || null;
+    const getCatalogEntryForItem = (c, description) => (catalogByKey || {})[normalizeForBlockMatch(description)] || null;
     const unmatched = [];
     const tabsMap = {};
     const fn = new Function(
       'customer', 'groups', 'routingOverrides', 'unmatched', 'tabsMap',
-      'normalizeForCatalogMatch', 'getRealBlocksForTab', 'getCatalogEntryForItem', 'normalizeDateToDots',
+      'normalizeForBlockMatch', 'getRealBlocksForTab', 'getCatalogEntryForItem', 'normalizeDateToDots',
       `groups.forEach(g => {
-        const key = normalizeForCatalogMatch(g.description);
+        const key = normalizeForBlockMatch(g.description);
         const override = routingOverrides[key];
         const catalogEntry = getCatalogEntryForItem(customer, g.description);
         const sheetGroup = (override && override.sheetGroup) || (catalogEntry && (catalogEntry.sheetGroup || catalogEntry.item || '').trim());
         ${block}
       return { unmatched, tabsMap };`
     );
-    return fn(customer, groups, routingOverrides, unmatched, tabsMap, normalizeForCatalogMatch, getRealBlocksForTab, getCatalogEntryForItem, (d) => d);
+    return fn(customer, groups, routingOverrides, unmatched, tabsMap, normalizeForBlockMatch, getRealBlocksForTab, getCatalogEntryForItem, (d) => d);
   }
 
   {
     const groups = [{ description: 'T 50 32G * 120 PKT new', customer: 'DIAMOND', ledger: [] }];
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
-      catalogByKey: { [normalizeForCatalogMatch('T 50 32G * 120 PKT new')]: { sheetGroup: 'T 50', block: 'T 50 32G * 120 PKT new' } },
+      catalogByKey: { [normalizeForBlockMatch('T 50 32G * 120 PKT new')]: { sheetGroup: 'T 50', block: 'T 50 32G * 120 PKT new' } },
       routingOverrides: {},
       realBlocksFor: { 'DIAMOND||T 50': ['T 50 32G * 120 PKT', 'T 50 64G * 60 PKT', 'T 50 32G * 120 PKT (new)'] },
     });
@@ -114,7 +114,7 @@ const t = makeRecorder('catalog-block-ambiguity');
   }
   {
     const groups = [{ description: 'Some Other Totally Unrelated Item', customer: 'DIAMOND', ledger: [] }];
-    const key = normalizeForCatalogMatch('Some Other Totally Unrelated Item');
+    const key = normalizeForBlockMatch('Some Other Totally Unrelated Item');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
       catalogByKey: { [key]: { sheetGroup: 'T 50', block: 'Some Other Totally Unrelated Item' } }, routingOverrides: {},
@@ -125,7 +125,7 @@ const t = makeRecorder('catalog-block-ambiguity');
   }
   {
     const groups = [{ description: 'Genuinely Brand New Item', customer: 'DIAMOND', ledger: [] }];
-    const key = normalizeForCatalogMatch('Genuinely Brand New Item');
+    const key = normalizeForBlockMatch('Genuinely Brand New Item');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
       catalogByKey: { [key]: { sheetGroup: 'T 50' } },
@@ -137,7 +137,7 @@ const t = makeRecorder('catalog-block-ambiguity');
   }
   {
     const groups = [{ description: 'T 50 64G * 60 PKT', customer: 'DIAMOND', ledger: [] }];
-    const key = normalizeForCatalogMatch('T 50 64G * 60 PKT');
+    const key = normalizeForBlockMatch('T 50 64G * 60 PKT');
     const { unmatched } = run({
       customer: 'DIAMOND', groups, catalogByKey: { [key]: { sheetGroup: 'T 50' } }, routingOverrides: {},
       realBlocksFor: { 'DIAMOND||T 50': ['T 50 64G * 60 PKT'] },
@@ -148,7 +148,7 @@ const t = makeRecorder('catalog-block-ambiguity');
   // real block -- must route to unmatched, never silently create "TOOTI FRUTI 28G * 120 PKT" fresh.
   {
     const groups = [{ description: 'TOOTI FRUTI 28G * 120 PKT', customer: 'DIAMOND', ledger: [] }];
-    const key = normalizeForCatalogMatch('TOOTI FRUTI 28G * 120 PKT');
+    const key = normalizeForBlockMatch('TOOTI FRUTI 28G * 120 PKT');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
       catalogByKey: { [key]: { sheetGroup: 'TOOTI FRUTI', block: 'TOOTI FRUTI 28G * 120 PKT' } }, routingOverrides: {},
@@ -161,7 +161,7 @@ const t = makeRecorder('catalog-block-ambiguity');
   // explicitly routed -- no more "first block for an empty tab is automatically fine" exception.
   {
     const groups = [{ description: 'Genuinely First Item For This Tab', customer: 'DIAMOND', ledger: [] }];
-    const key = normalizeForCatalogMatch('Genuinely First Item For This Tab');
+    const key = normalizeForBlockMatch('Genuinely First Item For This Tab');
     const { unmatched, tabsMap } = run({
       customer: 'DIAMOND', groups,
       catalogByKey: { [key]: { sheetGroup: 'BRAND NEW TAB' } }, routingOverrides: {},
@@ -178,7 +178,7 @@ const t = makeRecorder('catalog-block-ambiguity');
   // could ever pick the other (later) one instead.
   {
     const groups = [{ description: 'T 50 32g x120PKT', customer: 'DIAMOND', ledger: [] }];
-    const key = normalizeForCatalogMatch('T 50 32g x120PKT');
+    const key = normalizeForBlockMatch('T 50 32g x120PKT');
     // Simulates duplicate catalog rows for the same fuzzy key: getCatalogEntryForItem (a `.find()`,
     // first-match) would only ever see the FIRST one -- there is no "second" entry reachable here,
     // which is the point: one single resolved entry, not two maps that could disagree.

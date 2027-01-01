@@ -5,23 +5,16 @@
 // a final strip-all-non-alphanumeric step. This file guards that fix plus every alias/pattern this
 // function is already relied on for, so a future change to this function can't silently re-break one
 // while fixing another.
-const path = require('path');
-const { extractBlock, buildFromSource } = require('../lib/extract');
 const { makeRecorder } = require('../lib/assert');
 
-const SHEETS_JS = path.join(__dirname, '..', '..', 'server', 'lib', 'sheets.js');
-
-function loadNormalizeTabKey() {
-  const block = extractBlock(
-    SHEETS_JS,
-    'const TAB_KEY_ALIASES = [',
-    (l) => l.trim() === '};',
-  );
-  return buildFromSource(block, 'normalizeTabKey');
-}
+// normalizeTabKey is no longer its own copy of this logic — it's a direct alias for
+// shared/blockMatchKey.js's normalizeBlockMatchKey, the single implementation both the server
+// (sheets.js) and the client (App.jsx's normalizeForCatalogMatch) call. Requiring the real shared
+// module directly (rather than extracting a text block out of sheets.js) tests the actual code every
+// caller actually runs, not a copy of it.
+const { normalizeBlockMatchKey: normalizeTabKey } = require('../../shared/blockMatchKey');
 
 const t = makeRecorder('normalize-tab-key');
-const normalizeTabKey = loadNormalizeTabKey();
 
 // *** THE EXACT REPORTED CASE ***
 t.assertEqual(normalizeTabKey('T 50 32G * 120 PKT (new)'), normalizeTabKey('T 50 32G * 120 PKT new'), 'PARENS: "(new)" and "new" now match');
@@ -50,5 +43,28 @@ t.assertEqual(normalizeTabKey('T-GEL CONT'), normalizeTabKey('T GEL CONTAINER'),
 t.assertEqual(normalizeTabKey('Blacko 32g x120 new'), normalizeTabKey('Blacko 32g x120 new'), 'REGR: identical strings still match (sanity)');
 t.assertNotEqual(normalizeTabKey('Blacko 32g x120 new'), normalizeTabKey('Blacko 32g'), 'REGR: "x120 new" variant still stays distinct from the base "Blacko 32g" item');
 t.assertEqual(normalizeTabKey('65GM x 70 pkt'), normalizeTabKey('65g'), 'REGR: gm->g + trailing pack-count-with-unit stripping still works');
+
+// *** THE EXACT REPORTED CASE (real live misroute, MAHESHWARI CAP): two genuinely distinct, pre-existing
+// blocks titled exactly "8 NOS" and "9 NOS" both normalized to "" (the whole title IS just a number plus
+// a whitelisted unit word, nothing else to strip down to) -- colliding on the same key, so a push
+// approved in the preview for "9 NOS" could silently land in "8 NOS" instead. A title that's PURELY
+// "<number> <unit-word>" is now left untouched instead of emptied. ***
+t.assertNotEqual(normalizeTabKey('8 NOS'), normalizeTabKey('9 NOS'), 'BARE NUMBER+UNIT: "8 NOS" and "9 NOS" no longer collide on an empty key');
+t.assertTrue(normalizeTabKey('8 NOS').length > 0, 'BARE NUMBER+UNIT: a title that is purely a number + unit word is never stripped to empty');
+t.assertEqual(normalizeTabKey('8 NOS'), normalizeTabKey('8NOS'), 'BARE NUMBER+UNIT: still collapses whitespace/punctuation variants of the same bare title');
+t.assertEqual(normalizeTabKey('8 nos.'), normalizeTabKey('8 NOS'), 'BARE NUMBER+UNIT: still case/period-insensitive for the same bare title');
+// --- Regression: the rule still strips genuine trailing pack-count noise when something real precedes it ---
+t.assertEqual(normalizeTabKey('Golden Cap 65g 120 NOS'), normalizeTabKey('Golden Cap 65g'), 'REGR: trailing bare pack-count is still stripped when it is noise on top of a real name');
+
+// *** THE EXACT REPORTED CASE (real live push refusal, DIAMOND): the register read "Blacko 32g x120
+// (New)" (no unit word between the pack count and the "(New)" qualifier) while the real existing block
+// was titled "BLACKO 32G * 120pkt (new)". Because the old rule required a known unit word immediately
+// after the digits, and none was adjacent here (only "(New)" follows), "x120" never got stripped and the
+// two keys never converged -- a real, already-existing block was refused as an unauthorized new one. ***
+t.assertEqual(normalizeTabKey('Blacko 32g x120 (New)'), normalizeTabKey('BLACKO 32G * 120pkt (new)'), 'BARE MULTIPLIER, NO UNIT WORD: "x120 (New)" with no unit word still matches the real "* 120pkt (new)" block');
+t.assertNotEqual(normalizeTabKey('Blacko 32g x120 (New)'), normalizeTabKey('BLACKO 32G'), 'BARE MULTIPLIER, NO UNIT WORD: the "(New)" variant still stays distinct from the plain base block');
+// --- Regression: the previously-fixed "x120 new" vs "Blacko 32g" collision (the bug this optional-unit-
+// word change could have reintroduced) still does not happen -- the qualifier is preserved, not erased ---
+t.assertNotEqual(normalizeTabKey('Blacko 32g x120 new'), normalizeTabKey('Blacko 32g'), 'REGR: "x120 new" variant still stays distinct from the base "Blacko 32g" item');
 
 module.exports = t.summary();
