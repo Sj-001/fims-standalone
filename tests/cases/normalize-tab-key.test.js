@@ -5,23 +5,16 @@
 // a final strip-all-non-alphanumeric step. This file guards that fix plus every alias/pattern this
 // function is already relied on for, so a future change to this function can't silently re-break one
 // while fixing another.
-const path = require('path');
-const { extractBlock, buildFromSource } = require('../lib/extract');
 const { makeRecorder } = require('../lib/assert');
 
-const SHEETS_JS = path.join(__dirname, '..', '..', 'server', 'lib', 'sheets.js');
-
-function loadNormalizeTabKey() {
-  const block = extractBlock(
-    SHEETS_JS,
-    'const TAB_KEY_ALIASES = [',
-    (l) => l.trim() === '};',
-  );
-  return buildFromSource(block, 'normalizeTabKey');
-}
+// normalizeTabKey is no longer its own copy of this logic — it's a direct alias for
+// shared/blockMatchKey.js's normalizeBlockMatchKey, the single implementation both the server
+// (sheets.js) and the client (App.jsx's normalizeForCatalogMatch) call. Requiring the real shared
+// module directly (rather than extracting a text block out of sheets.js) tests the actual code every
+// caller actually runs, not a copy of it.
+const { normalizeBlockMatchKey: normalizeTabKey } = require('../../shared/blockMatchKey');
 
 const t = makeRecorder('normalize-tab-key');
-const normalizeTabKey = loadNormalizeTabKey();
 
 // *** THE EXACT REPORTED CASE ***
 t.assertEqual(normalizeTabKey('T 50 32G * 120 PKT (new)'), normalizeTabKey('T 50 32G * 120 PKT new'), 'PARENS: "(new)" and "new" now match');

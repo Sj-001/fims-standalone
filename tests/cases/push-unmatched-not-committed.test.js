@@ -21,7 +21,7 @@ const { extractBlock, extractLine, buildFromSource } = require('../lib/extract')
 const { makeRecorder } = require('../lib/assert');
 
 const APP_JSX = path.join(__dirname, '..', '..', 'client', 'src', 'App.jsx');
-const normalizeForCatalogMatch = (s) => String(s || '')
+const normalizeForBlockMatch = (s) => String(s || '')
   .toLowerCase()
   .replace(/pkt\.?/g, '')
   .replace(/\s*[x×*]\s*\d+\s*$/i, '')
@@ -65,8 +65,8 @@ const t = makeRecorder('push-unmatched-not-committed');
     };
     const fn = buildFromSource(
       block, 'pushPendingRows',
-      ['isKnownCustomerGuess', 'matchCustomer', 'pendingTabBlockForms', 'manualTabBlockOverrides', 'normalizeForCatalogMatch', 'confirmStockRow', 'getCustomerSheetId', 'pushCustomerSheetNow', 'isReviewReadyForCustomer', 'getCatalogEntryForItem', 'isCatalogEntryBlockReal', 'window'],
-      [isKnownCustomerGuess, matchCustomer, pendingTabBlockForms, manualTabBlockOverrides, normalizeForCatalogMatch, confirmStockRow, getCustomerSheetId, pushCustomerSheetNow, isReviewReadyForCustomer, getCatalogEntryForItem, isCatalogEntryBlockReal, { alert: () => {} }],
+      ['isKnownCustomerGuess', 'matchCustomer', 'pendingTabBlockForms', 'manualTabBlockOverrides', 'normalizeForBlockMatch', 'confirmStockRow', 'getCustomerSheetId', 'pushCustomerSheetNow', 'isReviewReadyForCustomer', 'getCatalogEntryForItem', 'isCatalogEntryBlockReal', 'window'],
+      [isKnownCustomerGuess, matchCustomer, pendingTabBlockForms, manualTabBlockOverrides, normalizeForBlockMatch, confirmStockRow, getCustomerSheetId, pushCustomerSheetNow, isReviewReadyForCustomer, getCatalogEntryForItem, isCatalogEntryBlockReal, { alert: () => {} }],
     );
     fn('production', rows);
     return { confirmed, pushCalls };
@@ -95,7 +95,7 @@ const t = makeRecorder('push-unmatched-not-committed');
 
   // Punctuation-only difference between the row's own description and the unmatched entry must still
   // match (unmatched descriptions come from itemGroups' aggregated description, not always byte-identical
-  // to the row's raw text) -- uses the same normalizeForCatalogMatch both sides use everywhere else.
+  // to the row's raw text) -- uses the same normalizeForBlockMatch both sides use everywhere else.
   {
     const rows = [{ id: 'r1', description: 'T 50 32G*120PKT', confirmedCustomer: 'DIAMOND' }];
     const { confirmed } = run({ rows, unmatchedOnPush: ['T 50 32G * 120 PKT'] });

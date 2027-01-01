@@ -14,17 +14,20 @@ const { makeRecorder } = require('../lib/assert');
 const SHEETS_JS = path.join(__dirname, '..', '..', 'server', 'lib', 'sheets.js');
 
 function loadAuthorizeTabPlansForPush() {
+  // normalizeTabKey is no longer its own copy of this logic in sheets.js — it's a direct alias for
+  // shared/blockMatchKey.js's normalizeBlockMatchKey (see that file's own header comment). Inject the
+  // real shared function as the closure variable authorizeTabPlansForPush's extracted body expects,
+  // rather than extracting a text block that no longer exists.
+  const { normalizeBlockMatchKey } = require('../../shared/blockMatchKey');
   const blocks = [
     extractLine(SHEETS_JS, 'const normalizeCellStr = (v) =>'),
     extractBlock(SHEETS_JS, 'const serialToDateStr = (n) => {', (l) => l.trim() === '};'),
     extractLine(SHEETS_JS, 'const normalizeDateCell = (v) =>'),
     extractBlock(SHEETS_JS, 'function canonicalDateKey(v) {', 'function normalizeDateDisplay(v) {', { endExclusive: true }),
     extractBlock(SHEETS_JS, 'function parseExistingBlocks(grid) {', 'function planChronologicalInserts(existingRowsOrdered, newRows) {', { endExclusive: true }),
-    extractBlock(SHEETS_JS, 'const TAB_KEY_ALIASES = [', (l) => l.trim() === '];'),
-    extractBlock(SHEETS_JS, 'const normalizeTabKey = (name) => {', (l) => l.trim() === '};'),
     extractBlock(SHEETS_JS, 'function authorizeTabPlansForPush(tabPlans, previousValuesByTab, exemptBlockTitles) {', (l) => l.trim() === '}'),
   ];
-  return buildFromSource(blocks, 'authorizeTabPlansForPush');
+  return buildFromSource(blocks, 'authorizeTabPlansForPush', ['normalizeTabKey'], [normalizeBlockMatchKey]);
 }
 
 const t = makeRecorder('push-block-creation-guard');

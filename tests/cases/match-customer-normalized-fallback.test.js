@@ -25,7 +25,7 @@ function run(customerMapping, row) {
     [
       extractBlock(APP_JSX, 'const applyAbbreviations = (s) => {', (l) => l.trim() === '};'),
       extractBlock(APP_JSX, 'const matchCustomer = (row) => {', (l) => l.trim() === '};'),
-      extractBlock(APP_JSX, 'const normalizeForCatalogMatch = (s) => applyAbbreviations(s || \'\')', (l) => l.trim() === '.replace(/[^a-z0-9]/g, \'\');'),
+      extractBlock(APP_JSX, "const normalizeForCatalogMatch = (s) => applyAbbreviations(s || '')", (l) => l.trim() === ".replace(/[^a-z0-9]/g, '');"),
     ],
     'matchCustomer',
     ['abbreviations', 'customerNameAliases', 'customerSheetIds', 'customerMapping'],

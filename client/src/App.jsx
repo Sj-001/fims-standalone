@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import * as XLSX from 'xlsx';
+import { normalizeBlockMatchKey } from '../../shared/blockMatchKey.js';
 import {
   Upload, Image as ImageIcon, Package, Boxes, Search, Truck, ClipboardList,
   FileSpreadsheet, Download, CheckCircle2, XCircle, Trash2, Loader2,
@@ -4078,7 +4079,7 @@ function FIMSApp() {
       const tabBlockDraft = stillNeedsPicker ? pendingTabBlockForms[r.id] : undefined;
       const draftSheetGroup = (tabBlockDraft && tabBlockDraft.sheetGroup || '').trim();
       if (draftSheetGroup) {
-        const key = normalizeForCatalogMatch(r.description || '');
+        const key = normalizeForBlockMatch(r.description || '');
         bucket.routingOverrides[key] = { sheetGroup: draftSheetGroup, block: (tabBlockDraft.block || r.description || '').trim() };
       }
       // The Sheet tab / Block cells stay editable even once a row is already correctly catalog-matched
@@ -4089,7 +4090,7 @@ function FIMSApp() {
       const manualOverride = manualTabBlockOverrides[r.id];
       const manualSheetGroup = (manualOverride && manualOverride.sheetGroup || '').trim();
       if (!stillNeedsPicker && manualSheetGroup) {
-        const key = normalizeForCatalogMatch(r.description || '');
+        const key = normalizeForBlockMatch(r.description || '');
         bucket.routingOverrides[key] = { sheetGroup: manualSheetGroup, block: (manualOverride.block || r.description || '').trim() };
       }
     });
@@ -4114,8 +4115,8 @@ function FIMSApp() {
         // exactly as it was: still pending, still visible, still showing the Tab/Block picker, never
         // silently confirmed.
         const commitAll = (unmatchedDescriptions = []) => {
-          const skip = new Set((unmatchedDescriptions || []).map(d => normalizeForCatalogMatch(d)));
-          commits.forEach(({ description, run }) => { if (!skip.has(normalizeForCatalogMatch(description))) run(); });
+          const skip = new Set((unmatchedDescriptions || []).map(d => normalizeForBlockMatch(d)));
+          commits.forEach(({ description, run }) => { if (!skip.has(normalizeForBlockMatch(description))) run(); });
         };
         // No Sheet linked yet — nothing to push to, so there's no confirm() dialog to gate on; commit
         // straight away, exactly like before. Only the "there IS a Sheet, and a push dialog is about to
@@ -4340,6 +4341,17 @@ function FIMSApp() {
   // (or "×<digits>") ONLY at the end of the string, so it's safe against catalog items whose own name
   // legitimately ends in a pack count written the OTHER way round ("64gm * 60pkt", "32g*144pkt" —
   // neither has a literal "x" immediately before the trailing digits, so neither is touched).
+  // Purely client-side: used for register-row dedup (rowsMatchForDedup, looseDateDescKey, ...) and
+  // customer-mapping keyword fallback (matchCustomer) — deciding whether two REGISTER ROWS are the
+  // same real-world entry, or whether a handwritten description matches a taught mapping keyword.
+  // Neither of those has any server counterpart to agree or disagree with, so this stays its own,
+  // narrower normalization, deliberately NOT sharing the more aggressive block-matching rules below
+  // (confirmed directly: pulling in the server's "burst"-stripping rule here, via a first attempt at
+  // unification, collapsed "CREAM 60G*70PKT" and "Cream Burst 60g x70 Packet" into a prefix
+  // relationship that made rowsMatchForDedup silently treat a same-date/quantity, differently-read
+  // CREAM row as an exact duplicate instead of flagging it for a person to check — a real regression
+  // introduced by a WIDER, not narrower, blast radius than this function needs). See
+  // normalizeForBlockMatch below for the function that DOES need to agree with the server.
   const normalizeForCatalogMatch = (s) => applyAbbreviations(s || '')
     .toLowerCase()
     // "pkt"/"pkt." is pure packaging noise (pack-count units), not part of an item's identity — strip
@@ -4372,6 +4384,20 @@ function FIMSApp() {
     .replace(/(\d)\s*gm\b/g, '$1g')
     .replace(/\bcont\.?\b/g, 'container')
     .replace(/[^a-z0-9]/g, '');
+  // Used ONLY for deciding whether a resolved block/tab name matches a REAL, already-existing block —
+  // catalog lookup (getCatalogEntryForItem), the real-block-exists check (isCatalogEntryBlockReal,
+  // buildCustomerSheetPayloadFromRows), and post-push mirror verification (computeVerifiedIndexesFrom
+  // Mirror) — every one of which has a server-side counterpart that must agree (authorizeTabPlansFor
+  // Push, via normalizeTabKey). This used to be its own, separately-written copy of that idea, kept
+  // only here, different from the server's — and the two drifted apart more than once, each time as a
+  // real, live incident: Pending Review would show a row as correctly mapped using this function's
+  // old rules, then the actual push would refuse it using the server's different rules, or vice versa
+  // (confirmed real cases: "T 50 32G * 120 PKT" vs "...PKT (new)", "8 NOS" vs "9 NOS", "Blacko 32g
+  // x120 (New)" vs "BLACKO 32G * 120pkt (new)"). Both sides now call the exact same
+  // shared/blockMatchKey.js function, so preview and push can never disagree about a match again —
+  // user-editable abbreviations (Settings) are still applied first, client-side only, since the
+  // server never sees raw abbreviated text as a candidate block title on its own.
+  const normalizeForBlockMatch = (s) => normalizeBlockMatchKey(applyAbbreviations(s || ''));
   // The Product Catalog entry (if any) a description already resolves to for this customer — i.e.
   // where it would land on push without needing a Sheet tab/Block picked for it anywhere. Used both to
   // decide whether the Pending Review tables need to show the tab/block picker for a row at confirm
@@ -4379,8 +4405,8 @@ function FIMSApp() {
   // already known, to actually show what it's routed to instead of just a blank dash.
   const getCatalogEntryForItem = (customer, description) => {
     if (!customer || customer === 'Unassigned') return null;
-    const key = normalizeForCatalogMatch(description || '');
-    return productCatalog.find(c => c.customer === customer && normalizeForCatalogMatch(c.item) === key) || null;
+    const key = normalizeForBlockMatch(description || '');
+    return productCatalog.find(c => c.customer === customer && normalizeForBlockMatch(c.item) === key) || null;
   };
   // Whether a catalog entry's resolved block (or, when block is blank, the item's own description —
   // see "blank = same as item name" on the Known Product Catalog) actually corresponds to a REAL block
@@ -4404,7 +4430,7 @@ function FIMSApp() {
     if (!catalogEntry) return true; // irrelevant — the caller already treats a missing entry as needing the picker
     const effectiveBlockTitle = (catalogEntry.block && catalogEntry.block.trim()) || description || '';
     const realBlocks = getRealBlocksForTab(customer, catalogEntry.sheetGroup);
-    return realBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizeForCatalogMatch(effectiveBlockTitle));
+    return realBlocks.some(rb => normalizeForBlockMatch(rb) === normalizeForBlockMatch(effectiveBlockTitle));
   };
   // Every real customer Sheet writes dates as dot-separated D.M.YY ("5.1.24", "26.1.24") — never with
   // Rows land in the ledger already dot-formatted now (normalizeDateToDots runs at extraction time,
@@ -4422,7 +4448,7 @@ function FIMSApp() {
     const unmatched = [];
     const tabsMap = {};
     groups.forEach(g => {
-      const key = normalizeForCatalogMatch(g.description);
+      const key = normalizeForBlockMatch(g.description);
       // Resolved through the EXACT SAME getCatalogEntryForItem used everywhere else (Pending Review's
       // own display, and pushPendingRows' stillNeedsPicker gate) — confirmed directly as a real live bug
       // (2026-12-10): this used to re-derive its own sheetGroup/block lookup here with a plain forEach
@@ -4462,7 +4488,7 @@ function FIMSApp() {
       if (!override) {
         const effectiveBlockTitle = catalogBlock || g.description || 'Item';
         const realBlocks = getRealBlocksForTab(customer, sheetGroup);
-        if (!realBlocks.some(rb => normalizeForCatalogMatch(rb) === normalizeForCatalogMatch(effectiveBlockTitle))) {
+        if (!realBlocks.some(rb => normalizeForBlockMatch(rb) === normalizeForBlockMatch(effectiveBlockTitle))) {
           unmatched.push(g.description || '(blank description)');
           return;
         }
@@ -5063,7 +5089,7 @@ function FIMSApp() {
   // date+quantity real-world-identity test DEDUP_FIELDS already uses everywhere else in this app for
   // exactly this question ("is this genuinely the same entry"), not a new one invented just for this.
   const computeVerifiedIndexesFromMirror = (wireItemGroups, mirrorRows) => {
-    const norm = (s) => normalizeForCatalogMatch(String(s || ''));
+    const norm = (s) => normalizeForBlockMatch(String(s || ''));
     const byTabBlockDate = new Map();
     (mirrorRows || []).forEach(r => {
       const key = `${norm(r.sheetTab)}||${norm(r.block)}||${String(r.date || '').trim().toLowerCase()}`;

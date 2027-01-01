@@ -23,7 +23,7 @@ function loadDedupFunctions(registerState, abbreviations = []) {
   const applyAbbreviationsBlock = extractBlock(APP_JSX, 'const applyAbbreviations = (s) => {', (l) => l.trim() === '};');
   const normalizeForCatalogMatchBlock = extractBlock(
     APP_JSX,
-    'const normalizeForCatalogMatch = (s) => applyAbbreviations(s || \'\')',
+    "const normalizeForCatalogMatch = (s) => applyAbbreviations(s || '')",
     ".replace(/[^a-z0-9]/g, '');"
   );
   const dedupKeyForRowBlock = extractBlock(APP_JSX, 'const dedupKeyForRow = (registerKey, row) => {', (l) => l.trim() === '};');
